@@ -3,7 +3,7 @@
 # Story Wave
 <h4>By Team Zig Zag<h4>
 
-### An AI co-writer that remembers your whole story, catches contradictions, and audits its own suggestions.
+## An AI co-writer that remembers your whole story, catches contradictions, and audits its own suggestions.
 
 ![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
