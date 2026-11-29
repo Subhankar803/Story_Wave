@@ -70,7 +70,7 @@ Story Wave keeps a structured memory of the story, called the **story bible**, a
 - Scores each line of dialogue for surface versus hidden emotion, intensity and subtext, and checks that the line fits the character.
 - Analyses a recorded human voice (how it is said, not only the words) and flags when tone contradicts words.
 - Speaks a line back with a chosen emotion and intensity.
-- Background Sounds with the nature of dialogues with voice selection
+- Background Sounds with the nature of dialogues with voice selection.
 
 **Export Options**
 - Users will be able to save their work in a Word format when they will export through our application.
