@@ -1,9 +1,11 @@
 // Story Wave Frontend Application Logic
 // Complete integration between UI and Story Wave FastAPI Backend
 
-const API_BASE = (window.location.protocol.startsWith('http') && !window.location.origin.includes('file:'))
-  ? window.location.origin
-  : 'http://localhost:8000';
+const API_BASE = (window.STORY_WAVE_API_URL || '').trim().replace(/\/+$/, '') || (
+  (window.location.protocol.startsWith('http') && !window.location.origin.includes('file:'))
+    ? window.location.origin
+    : 'http://localhost:8000'
+);
 const WS_BASE = API_BASE.replace(/^http/, 'ws');
 
 // Initial application state and Story Bible data

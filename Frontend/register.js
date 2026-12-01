@@ -1,8 +1,10 @@
 // Register page validation and demonstration account creation script for Story Wave
 
-const API_BASE = (window.location.protocol.startsWith('http') && !window.location.origin.includes('file:'))
-  ? window.location.origin
-  : 'http://localhost:8000';
+const API_BASE = (window.STORY_WAVE_API_URL || '').trim().replace(/\/+$/, '') || (
+  (window.location.protocol.startsWith('http') && !window.location.origin.includes('file:'))
+    ? window.location.origin
+    : 'http://localhost:8000'
+);
 
 // Load theme state from localStorage
 let currentTheme = localStorage.getItem('storyWaveTheme_v1') || localStorage.getItem('storyBibleTheme_v1') || 'dark';
@@ -161,12 +163,13 @@ function initRegisterForm() {
       if (!res.ok) {
         const errorData = await res.json().catch(() => ({}));
         const detail = errorData.detail || 'Registration failed.';
-        if (res.status === 400 && String(detail).toLowerCase().includes('already exists')) {
-          showAlert('An account with this email address already exists. Please log in.');
-          submitBtn.disabled = false;
-          submitBtn.textContent = 'Create Account';
-          return;
-        }
+        const msg = (res.status === 400 && String(detail).toLowerCase().includes('already exists'))
+          ? 'An account with this email address already exists. Please log in.'
+          : (Array.isArray(detail) ? detail.map(d => d.msg).join(', ') : String(detail));
+        showAlert(msg);
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Create Account';
+        return;
       }
     } catch (err) {
       console.warn('Backend API registration offline or error (proceeding with local store):', err);

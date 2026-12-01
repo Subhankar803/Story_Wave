@@ -1,8 +1,10 @@
 // Login page authentication script for Story Wave
 
-const API_BASE = (window.location.protocol.startsWith('http') && !window.location.origin.includes('file:'))
-  ? window.location.origin
-  : 'http://localhost:8000';
+const API_BASE = (window.STORY_WAVE_API_URL || '').trim().replace(/\/+$/, '') || (
+  (window.location.protocol.startsWith('http') && !window.location.origin.includes('file:'))
+    ? window.location.origin
+    : 'http://localhost:8000'
+);
 
 // Load theme state from localStorage
 let currentTheme = localStorage.getItem('storyWaveTheme_v1') || localStorage.getItem('storyBibleTheme_v1') || 'dark';
@@ -152,7 +154,7 @@ function initLoginForm() {
   const form = document.getElementById('loginForm');
   if (!form) return;
 
-  form.addEventListener('submit', (e) => {
+  form.addEventListener('submit', async (e) => {
     e.preventDefault();
     hideAlert();
 
@@ -173,7 +175,7 @@ function initLoginForm() {
       return;
     }
 
-    // 3. Load registered users
+    // 3. Load locally cached users for name lookup / offline fallback
     let registeredUsers = [];
     try {
       const stored = localStorage.getItem('storyWaveUsers_v1') || localStorage.getItem('storyBibleUsers_v1');
@@ -182,13 +184,40 @@ function initLoginForm() {
       registeredUsers = [];
     }
 
-    // Verify against registered accounts or fallback to default demo
-    let authenticatedUser = null;
     const matched = registeredUsers.find((u) => u.email.toLowerCase() === email && u.password === password);
-    if (matched) {
-      authenticatedUser = { name: matched.name, email: matched.email };
-    } else if (email === DEMO_ACCOUNT.email && password === DEMO_ACCOUNT.password) {
-      authenticatedUser = { name: DEMO_ACCOUNT.name, email: DEMO_ACCOUNT.email };
+    const localMatch = registeredUsers.find((u) => u.email.toLowerCase() === email);
+    let authenticatedUser = null;
+
+    // Verify directly against Backend PostgreSQL / SQLite database first (works across any device!)
+    try {
+      const res = await fetch(`${API_BASE}/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: email, password: password })
+      });
+      if (res.ok) {
+        const tokenData = await res.json().catch(() => ({}));
+        if (tokenData.access_token) {
+          localStorage.setItem('storyWaveToken', tokenData.access_token);
+        }
+        const rawHandle = email.split('@')[0].replace(/[._-]+/g, ' ');
+        const formattedName = rawHandle.replace(/\b\w/g, (c) => c.toUpperCase());
+        authenticatedUser = {
+          name: (localMatch && localMatch.name) || (email === DEMO_ACCOUNT.email ? DEMO_ACCOUNT.name : formattedName),
+          email: email
+        };
+      } else if (res.status === 401 && (matched || (email === DEMO_ACCOUNT.email && password === DEMO_ACCOUNT.password))) {
+        authenticatedUser = matched
+          ? { name: matched.name, email: matched.email }
+          : { name: DEMO_ACCOUNT.name, email: DEMO_ACCOUNT.email };
+      }
+    } catch (err) {
+      // Offline fallback to local storage
+      if (matched) {
+        authenticatedUser = { name: matched.name, email: matched.email };
+      } else if (email === DEMO_ACCOUNT.email && password === DEMO_ACCOUNT.password) {
+        authenticatedUser = { name: DEMO_ACCOUNT.name, email: DEMO_ACCOUNT.email };
+      }
     }
 
     if (!authenticatedUser) {

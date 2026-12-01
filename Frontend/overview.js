@@ -1,5 +1,11 @@
 // Overview page interactive script for Story Wave
 
+const API_BASE = (window.STORY_WAVE_API_URL || '').trim().replace(/\/+$/, '') || (
+  (window.location.protocol.startsWith('http') && !window.location.origin.includes('file:'))
+    ? window.location.origin
+    : 'http://localhost:8000'
+);
+
 // Load theme state from localStorage
 let currentTheme = localStorage.getItem('storyWaveTheme_v1') || localStorage.getItem('storyBibleTheme_v1') || 'dark';
 
@@ -11,6 +17,8 @@ document.addEventListener('DOMContentLoaded', () => {
   initSmoothScroll();
   checkLoggedInUser();
   initCopyrightYear();
+  const docsLink = document.getElementById('apiDocsLink');
+  if (docsLink) docsLink.href = `${API_BASE}/docs`;
 });
 
 // Apply initial theme
@@ -188,6 +196,7 @@ function checkLoggedInUser() {
           e.preventDefault();
           localStorage.removeItem('storyWaveCurrentUser_v1');
           localStorage.removeItem('storyBibleCurrentUser_v1');
+          localStorage.removeItem('storyWaveToken');
           sessionStorage.removeItem('storyWaveCurrentUser_v1');
           sessionStorage.removeItem('storyBibleCurrentUser_v1');
           checkLoggedInUser();

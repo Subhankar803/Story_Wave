@@ -1,0 +1,8 @@
+{
+  "buildCommand": "if [ -n \"$BACKEND_URL\" ]; then printf \"window.STORY_WAVE_API_URL = '%s';\\n\" \"${BACKEND_URL%/}\" > config.js; fi",
+  "outputDirectory": ".",
+  "rewrites": [
+    { "source": "/", "destination": "/overview.html" },
+    { "source": "/app", "destination": "/index.html" }
+  ]
+}

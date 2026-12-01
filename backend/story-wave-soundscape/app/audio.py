@@ -1,13 +1,17 @@
 """Audio helpers: loop a short clip to any length, fades, wav writing. numpy only (no ffmpeg needed)."""
 from __future__ import annotations
 
+import wave
 import numpy as np
 
 try:
     import soundfile as sf
 except ImportError:
     sf = None
-import scipy.io.wavfile as wavfile
+try:
+    import scipy.io.wavfile as wavfile
+except ImportError:
+    wavfile = None
 
 
 def loop_to_duration(wav: np.ndarray, sr: int, duration: float, crossfade: float = 1.0) -> np.ndarray:
@@ -46,6 +50,13 @@ def apply_fades(wav: np.ndarray, sr: int, fade_in: float = 0.5, fade_out: float 
 def write_wav(path: str, wav: np.ndarray, sr: int) -> None:
     if sf is not None:
         sf.write(path, np.clip(wav, -1.0, 1.0), sr, subtype="PCM_16")
-    else:
+    elif wavfile is not None:
         pcm = (np.clip(wav, -1.0, 1.0) * 32767).astype(np.int16)
         wavfile.write(path, sr, pcm)
+    else:
+        pcm = (np.clip(wav, -1.0, 1.0) * 32767).astype(np.int16)
+        with wave.open(path, "wb") as wf:
+            wf.setnchannels(1 if pcm.ndim == 1 else pcm.shape[1])
+            wf.setsampwidth(2)
+            wf.setframerate(sr)
+            wf.writeframes(pcm.tobytes())

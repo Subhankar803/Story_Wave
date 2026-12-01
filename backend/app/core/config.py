@@ -23,10 +23,14 @@ class Settings(BaseSettings):
     @field_validator("DATABASE_URL", mode="before")
     @classmethod
     def assemble_database_url(cls, v: str | None) -> str:
-        # If SQLite or story_wave.db is referenced, always bind to project root story_wave.db
-        if not v or "story_wave.db" in str(v) or str(v).startswith("sqlite:///."):
+        raw = (v or "").strip()
+        if raw.startswith("postgres://"):
+            return "postgresql://" + raw[len("postgres://"):]
+        if raw == "sqlite:///:memory:":
+            return raw
+        if not raw or "story_wave.db" in raw or raw.startswith("sqlite:"):
             return f"sqlite:///{_CANONICAL_DB_FILE}"
-        return v
+        return raw
 
     @property
     def effective_gemini_api_key(self) -> str | None:

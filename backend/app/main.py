@@ -49,7 +49,7 @@ async def lifespan(app: FastAPI):
                 )
                 db.add(demo_user)
                 db.commit()
-                logger.info("Default author user seeded into SQLite users table.")
+                logger.info("Default author user seeded into database users table.")
     except Exception as e:
         logger.warning(f"Could not seed default user: {e}")
 
@@ -157,7 +157,8 @@ def create_app() -> FastAPI:
 
     @app.get("/health", tags=["Health"])
     def health_check():
-        return {"status": "ok", "app": "Story Wave", "version": "1.0.0"}
+        db_kind = "sqlite" if settings.DATABASE_URL.startswith("sqlite") else "postgresql"
+        return {"status": "ok", "app": "Story Wave", "version": "1.0.0", "database": db_kind}
 
     @app.get("/", tags=["Health"])
     def root(request: Request):
