@@ -33,9 +33,20 @@ frontend_dir = Path(__file__).resolve().parent.parent.parent / "Frontend"
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Auto-create tables for SQLite development / test mode
+    import asyncio
+    # Ensure database schema exists (retries briefly if Postgres is still booting)
     logger.info("Initializing Story Wave database schema...")
-    Base.metadata.create_all(bind=engine)
+    for attempt in range(1, 6):
+        try:
+            Base.metadata.create_all(bind=engine)
+            break
+        except Exception as e:
+            if attempt == 5:
+                logger.error(f"Database initialization failed after 5 attempts: {e}")
+                raise
+            logger.warning(f"Database not ready yet (attempt {attempt}/5), retrying in 1.5s: {e}")
+            await asyncio.sleep(1.5)
+
     try:
         from app.models.user import User
         from app.core.security import get_password_hash

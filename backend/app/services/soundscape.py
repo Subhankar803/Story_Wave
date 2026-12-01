@@ -44,6 +44,7 @@ def get_soundscape_service():
             has_cuda = False
 
         force_fake = os.environ.get("DEV_FAKE", "1" if not has_cuda else "0")
+        os.environ.setdefault("DEV_FAKE", str(force_fake))
         is_dev_fake = str(force_fake).strip().lower() in {"1", "true", "yes", "on"}
 
         data_dir = os.path.join(tempfile.gettempdir(), "sw_soundscape_data")
