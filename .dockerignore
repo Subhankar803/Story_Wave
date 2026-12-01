@@ -1,0 +1,14 @@
+.git
+.github
+.vscode
+.pytest_cache
+**/.pytest_cache
+**/__pycache__
+**/*.pyc
+.env
+backend/.env
+story_wave.db
+backend/story_wave.db
+*.db
+*.sqlite3
+Frontend
