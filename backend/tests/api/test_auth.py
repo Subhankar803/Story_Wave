@@ -74,7 +74,7 @@ def test_real_email_otp_webhook_flow(client: TestClient, monkeypatch):
         def json(self):
             return {"ok": True, "sent": True}
 
-    def fake_post(url, json=None, follow_redirects=False, timeout=None):
+    def fake_post(url, json=None, headers=None, follow_redirects=False, timeout=None):
         assert follow_redirects is True
         sent_payloads.append({"url": url, "json": json})
         return FakeResponse()
@@ -147,5 +147,41 @@ def test_real_email_otp_webhook_flow(client: TestClient, monkeypatch):
         json={"email": "newauthor@example.com", "password": "password123", "otp": login_otp},
     )
     assert r_reuse.status_code == 400
+
+    # 9. Webhook 403 / error must NEVER leak OTP_WEBHOOK_URL to client
+    def fake_403(url, json=None, headers=None, follow_redirects=False, timeout=None):
+        class ErrResp:
+            status_code = 403
+        return ErrResp()
+
+    monkeypatch.setattr(settings, "OTP_WEBHOOK_URL", "https://script.google.com/macros/s/TOP_SECRET_WEBHOOK_ID/exec")
+    monkeypatch.setattr(otp_service.httpx, "post", fake_403)
+    r_err = client.post(
+        "/auth/send-otp",
+        json={"email": "secretcheck@example.com", "purpose": "register"},
+    )
+    assert r_err.status_code == 502
+    assert "script.google.com" not in r_err.json()["detail"]
+    assert "TOP_SECRET_WEBHOOK_ID" not in r_err.json()["detail"]
+
+    # 10. Non-JSON HTML response (e.g. Google login page) must fail with 502, NOT falsely report success
+    def fake_html_200(url, json=None, headers=None, follow_redirects=False, timeout=None):
+        class HtmlResp:
+            status_code = 200
+            text = "<html><body>Sign in - Google Accounts</body></html>"
+            url = type("U", (), {"host": "accounts.google.com"})()
+
+            def json(self):
+                raise ValueError("Not JSON")
+
+        return HtmlResp()
+
+    monkeypatch.setattr(otp_service.httpx, "post", fake_html_200)
+    r_html = client.post(
+        "/auth/send-otp",
+        json={"email": "htmlcheck@example.com", "purpose": "register"},
+    )
+    assert r_html.status_code == 502
+
 
 

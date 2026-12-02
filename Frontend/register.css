@@ -269,6 +269,37 @@ body {
   font-size: 0.85rem;
   margin-bottom: 18px;
   display: none;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.otp-inline-row {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+
+.btn-otp-send {
+  padding: 0 14px;
+  border-radius: 8px;
+  background-color: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid var(--accent-border);
+  font-size: 0.84rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.2s ease;
+}
+
+.btn-otp-send:hover {
+  background-color: var(--accent);
+  color: #0F172A;
+}
+
+.btn-otp-send:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 .alert-danger {

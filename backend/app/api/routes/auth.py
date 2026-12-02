@@ -50,9 +50,11 @@ def send_otp(
     try:
         delivery = create_and_send_otp(db, email, payload.purpose, name=payload.name or "")
     except Exception as exc:
+        from app.core.logging import logger
+        logger.error(f"OTP dispatch failed for {email} ({payload.purpose}): {exc}")
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Failed to send verification email: {exc}",
+            detail="Unable to send verification code right now. Please try again later.",
         )
 
     msg = (

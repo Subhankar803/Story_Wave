@@ -109,33 +109,24 @@ function hideAlert() {
   if (alertBox) alertBox.style.display = 'none';
 }
 
-// Pending registration details while awaiting email OTP verification
-let pendingRegistration = null;
-
-// Handle register form submission -> send email OTP -> verify & create account
+// Handle register form submission with inline Email OTP input & Send OTP flow
 function initRegisterForm() {
   const form = document.getElementById('registerForm');
-  const otpForm = document.getElementById('registerOtpForm');
   const otpInput = document.getElementById('regOtpInput');
   const otpHint = document.getElementById('regOtpHint');
+  const sendOtpBtn = document.getElementById('sendRegOtpBtn');
   const submitBtn = document.getElementById('registerSubmitBtn');
-  const otpSubmitBtn = document.getElementById('regOtpSubmitBtn');
-  const backBtn = document.getElementById('backToRegisterBtn');
-  const resendBtn = document.getElementById('resendRegOtpBtn');
-  const heading = document.getElementById('regAuthHeading');
-  const subheading = document.getElementById('regAuthSubheading');
 
   if (!form) return;
 
-  async function requestRegistrationOtp() {
-    if (!pendingRegistration) return false;
+  async function requestRegistrationOtp(fullName, email) {
     const res = await fetch(`${API_BASE}/auth/send-otp`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        email: pendingRegistration.email,
+        email: email,
         purpose: 'register',
-        name: pendingRegistration.fullName
+        name: fullName
       })
     });
     const data = await res.json().catch(() => ({}));
@@ -144,10 +135,48 @@ function initRegisterForm() {
     }
     if (otpHint) {
       otpHint.textContent = data.delivery === 'demo'
-        ? 'Demo / Local Mode: enter 123456 to complete registration.'
-        : `We sent a 6-digit code to ${pendingRegistration.email}. Check your inbox or Spam folder.`;
+        ? 'Local/Demo Mode: enter 123456 as OTP.'
+        : `6-digit OTP sent to ${email}. Check your inbox or Spam folder.`;
     }
     return data;
+  }
+
+  if (sendOtpBtn) {
+    sendOtpBtn.addEventListener('click', async () => {
+      hideAlert();
+      const fullName = document.getElementById('fullNameInput').value.trim();
+      const email = document.getElementById('registerEmailInput').value.trim().toLowerCase();
+      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+      if (!email || !emailRegex.test(email)) {
+        showAlert('Please enter a valid email address first to receive your OTP.');
+        document.getElementById('registerEmailInput')?.focus();
+        return;
+      }
+
+      sendOtpBtn.disabled = true;
+      sendOtpBtn.textContent = 'Sending...';
+      try {
+        const otpRes = await requestRegistrationOtp(fullName, email);
+        showAlert(otpRes.message || `Verification code sent to ${email}!`, true);
+        if (otpInput) otpInput.focus();
+        let cooldown = 15;
+        const timer = setInterval(() => {
+          cooldown -= 1;
+          if (cooldown <= 0) {
+            clearInterval(timer);
+            sendOtpBtn.disabled = false;
+            sendOtpBtn.textContent = 'Resend OTP';
+          } else {
+            sendOtpBtn.textContent = `Wait ${cooldown}s`;
+          }
+        }, 1000);
+      } catch (err) {
+        showAlert(err.message || 'Unable to send OTP email. Please try again.');
+        sendOtpBtn.disabled = false;
+        sendOtpBtn.textContent = 'Send OTP';
+      }
+    });
   }
 
   form.addEventListener('submit', async (e) => {
@@ -158,6 +187,7 @@ function initRegisterForm() {
     const email = document.getElementById('registerEmailInput').value.trim().toLowerCase();
     const password = document.getElementById('registerPasswordInput').value;
     const confirmPassword = document.getElementById('confirmPasswordInput').value;
+    const enteredOtp = otpInput ? otpInput.value.trim() : '';
 
     if (!fullName || !email || !password || !confirmPassword) {
       showAlert('All fields are required. Please fill in all information.');
@@ -180,136 +210,80 @@ function initRegisterForm() {
       return;
     }
 
-    pendingRegistration = { fullName, email, password };
+    // If user hasn't entered OTP yet, send OTP automatically and ask them to enter it
+    if (!enteredOtp) {
+      if (sendOtpBtn && !sendOtpBtn.disabled) {
+        sendOtpBtn.click();
+      } else {
+        showAlert('Please enter the 6-digit OTP sent to your email.');
+        if (otpInput) otpInput.focus();
+      }
+      return;
+    }
+
+    if (!/^\d{6}$/.test(enteredOtp)) {
+      showAlert('Please enter a valid 6-digit numeric OTP.');
+      if (otpInput) otpInput.focus();
+      return;
+    }
+
     submitBtn.disabled = true;
-    submitBtn.textContent = 'Sending Verification Code...';
+    submitBtn.textContent = 'Verifying OTP & Creating Account...';
 
     try {
-      const otpRes = await requestRegistrationOtp();
-      if (otpForm) {
-        form.style.display = 'none';
-        otpForm.style.display = 'block';
-        if (heading) heading.textContent = 'Verify Your Email';
-        if (subheading) subheading.textContent = `Enter the 6-digit OTP sent to ${email}.`;
-        if (otpInput) {
-          otpInput.value = '';
-          otpInput.focus();
-        }
-        showAlert(otpRes.message || `Verification code sent to ${email}`, true);
+      const res = await fetch(`${API_BASE}/auth/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: email,
+          password: password,
+          otp: enteredOtp
+        })
+      });
+      if (!res.ok) {
+        const errorData = await res.json().catch(() => ({}));
+        const detail = errorData.detail || 'Registration failed.';
+        showAlert(Array.isArray(detail) ? detail.map(d => d.msg).join(', ') : String(detail));
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Create Account';
+        return;
       }
     } catch (err) {
-      showAlert(err.message || 'Unable to send OTP email. Please try again.');
-    } finally {
+      showAlert('Network error contacting backend server. Please try again.');
       submitBtn.disabled = false;
       submitBtn.textContent = 'Create Account';
+      return;
     }
+
+    let registeredUsers = [];
+    try {
+      const stored = localStorage.getItem('storyWaveUsers_v1') || localStorage.getItem('storyBibleUsers_v1');
+      if (stored) registeredUsers = JSON.parse(stored);
+    } catch (err) {
+      registeredUsers = [];
+    }
+
+    const newUser = {
+      name: fullName,
+      email: email,
+      password: password,
+      registeredAt: Date.now()
+    };
+
+    const existingIdx = registeredUsers.findIndex((u) => u.email.toLowerCase() === email);
+    if (existingIdx >= 0) {
+      registeredUsers[existingIdx] = newUser;
+    } else {
+      registeredUsers.push(newUser);
+    }
+    localStorage.setItem('storyWaveUsers_v1', JSON.stringify(registeredUsers));
+    localStorage.setItem('storyBibleUsers_v1', JSON.stringify(registeredUsers));
+
+    showAlert('Email verified and account created! Redirecting to login...', true);
+    submitBtn.textContent = 'Account Created ✓';
+
+    setTimeout(() => {
+      window.location.href = 'login.html';
+    }, 900);
   });
-
-  if (otpForm) {
-    otpForm.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      hideAlert();
-
-      if (!pendingRegistration) {
-        showAlert('Registration session expired. Please fill in your details again.');
-        return;
-      }
-
-      const enteredOtp = otpInput ? otpInput.value.trim() : '';
-      if (!/^\d{6}$/.test(enteredOtp)) {
-        showAlert('Please enter the valid 6-digit numeric code.');
-        if (otpInput) otpInput.focus();
-        return;
-      }
-
-      otpSubmitBtn.disabled = true;
-      otpSubmitBtn.textContent = 'Verifying & Creating Account...';
-
-      try {
-        const res = await fetch(`${API_BASE}/auth/register`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            email: pendingRegistration.email,
-            password: pendingRegistration.password,
-            otp: enteredOtp
-          })
-        });
-        if (!res.ok) {
-          const errorData = await res.json().catch(() => ({}));
-          const detail = errorData.detail || 'Registration failed.';
-          showAlert(Array.isArray(detail) ? detail.map(d => d.msg).join(', ') : String(detail));
-          otpSubmitBtn.disabled = false;
-          otpSubmitBtn.textContent = 'Verify & Create Account';
-          return;
-        }
-      } catch (err) {
-        showAlert('Network error contacting backend server. Please try again.');
-        otpSubmitBtn.disabled = false;
-        otpSubmitBtn.textContent = 'Verify & Create Account';
-        return;
-      }
-
-      let registeredUsers = [];
-      try {
-        const stored = localStorage.getItem('storyWaveUsers_v1') || localStorage.getItem('storyBibleUsers_v1');
-        if (stored) registeredUsers = JSON.parse(stored);
-      } catch (err) {
-        registeredUsers = [];
-      }
-
-      const newUser = {
-        name: pendingRegistration.fullName,
-        email: pendingRegistration.email,
-        password: pendingRegistration.password,
-        registeredAt: Date.now()
-      };
-
-      const existingIdx = registeredUsers.findIndex((u) => u.email.toLowerCase() === pendingRegistration.email);
-      if (existingIdx >= 0) {
-        registeredUsers[existingIdx] = newUser;
-      } else {
-        registeredUsers.push(newUser);
-      }
-      localStorage.setItem('storyWaveUsers_v1', JSON.stringify(registeredUsers));
-      localStorage.setItem('storyBibleUsers_v1', JSON.stringify(registeredUsers));
-
-      showAlert('Email verified and account created! Redirecting to login...', true);
-      otpSubmitBtn.textContent = 'Account Created ✓';
-
-      setTimeout(() => {
-        window.location.href = 'login.html';
-      }, 900);
-    });
-  }
-
-  if (backBtn && otpForm) {
-    backBtn.addEventListener('click', () => {
-      otpForm.style.display = 'none';
-      form.style.display = 'block';
-      if (heading) heading.textContent = 'Create Account';
-      if (subheading) subheading.textContent = 'Start building your story universe with Story Wave and writing contradiction-free fiction.';
-      hideAlert();
-    });
-  }
-
-  if (resendBtn) {
-    resendBtn.addEventListener('click', async () => {
-      if (!pendingRegistration) return;
-      hideAlert();
-      resendBtn.disabled = true;
-      resendBtn.textContent = 'Sending...';
-      try {
-        const res = await requestRegistrationOtp();
-        showAlert(res.message || 'New verification code sent!', true);
-      } catch (err) {
-        showAlert(err.message || 'Failed to resend code.');
-      } finally {
-        setTimeout(() => {
-          resendBtn.disabled = false;
-          resendBtn.textContent = 'Resend Code';
-        }, 15000);
-      }
-    });
-  }
 }

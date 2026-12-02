@@ -69,6 +69,20 @@ function doGet() {
   return jsonResponse({ ok: true, service: "Story Wave OTP Mailer Ready" });
 }
 
+/**
+ * Run this once inside script.google.com editor (Run -> testSendEmail)
+ * to authorize Gmail sending permissions and verify your account can send emails.
+ */
+function testSendEmail() {
+  var myEmail = Session.getEffectiveUser().getEmail();
+  MailApp.sendEmail({
+    to: myEmail,
+    subject: "Story Wave OTP Mailer Test",
+    body: "Your Google Apps Script mailer is authorized and working!"
+  });
+  Logger.log("Test email sent to " + myEmail);
+}
+
 function jsonResponse(obj) {
   return ContentService
     .createTextOutput(JSON.stringify(obj))

@@ -59,29 +59,41 @@ def create_and_send_otp(db: Session, email: str, purpose: str, name: str = "") -
     db.add(record)
     db.commit()
 
-    webhook_url = (settings.OTP_WEBHOOK_URL or "").strip()
+    webhook_url = (settings.OTP_WEBHOOK_URL or "").strip().strip('"').strip("'")
     if not webhook_url:
         logger.info(f"[DEV OTP] {norm_purpose} code for {norm_email}: {code} (OTP_WEBHOOK_URL not set)")
         return "demo"
 
     payload = {
-        "secret": settings.OTP_WEBHOOK_SECRET or "",
+        "secret": (settings.OTP_WEBHOOK_SECRET or "").strip(),
         "email": norm_email,
         "otp": code,
         "purpose": norm_purpose,
         "name": name or norm_email.split("@")[0],
     }
 
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "User-Agent": "Mozilla/5.0 (compatible; StoryWave-Mailer/1.0)",
+    }
+
     # Google Apps Script Web Apps return a 302 redirect on POST; follow_redirects=True is required.
-    resp = httpx.post(webhook_url, json=payload, follow_redirects=True, timeout=15.0)
-    resp.raise_for_status()
+    resp = httpx.post(webhook_url, json=payload, headers=headers, follow_redirects=True, timeout=15.0)
+    if resp.status_code >= 400:
+        raise RuntimeError(f"Apps Script webhook returned HTTP {resp.status_code}")
 
     try:
         body = resp.json()
-        if isinstance(body, dict) and body.get("ok") is False:
-            raise RuntimeError(body.get("error") or "Apps Script email dispatch returned ok=false")
     except ValueError:
-        pass
+        preview = (resp.text or "")[:200].replace("\n", " ")
+        raise RuntimeError(
+            f"Apps Script returned non-JSON HTTP {resp.status_code} (redirected_host={resp.url.host}): {preview}"
+        )
+
+    if not isinstance(body, dict) or body.get("ok") is not True:
+        err_msg = body.get("error") if isinstance(body, dict) else "Invalid response from Apps Script"
+        raise RuntimeError(err_msg or "Apps Script email dispatch returned ok=false")
 
     logger.info(f"Sent {norm_purpose} OTP email via Apps Script to {norm_email}")
     return "email"
