@@ -628,6 +628,7 @@ async function syncBibleFromBackend() {
     });
 
     renderInsightsPanel();
+    applyConflictHighlightsToEditor();
     saveStateToStorage();
   } catch (e) {
     console.debug('Failed to sync bible from backend:', e);
@@ -654,6 +655,7 @@ async function syncFlagsFromBackend() {
     }));
 
     renderInsightsPanel();
+    applyConflictHighlightsToEditor();
     saveStateToStorage();
   } catch (e) {
     console.debug('Failed to sync flags from backend:', e);
@@ -1185,6 +1187,91 @@ function unwrapAllConflictMarks(editor) {
   saveCurrentEditorContentToState();
 }
 
+// Normalize spaces & non-breaking spaces for reliable text matching
+function normalizeHighlightStr(str) {
+  return (str || '').replace(/[\s\u00a0]+/g, ' ').trim();
+}
+
+// Wrap a phrase cleanly in the editor DOM using Range (handles &nbsp;, double spaces, and inline <span> tags)
+function wrapPhraseInEditorDom(editor, rawPhrase, flagTitle, extraClass = '') {
+  const targetNorm = normalizeHighlightStr(rawPhrase).toLowerCase();
+  if (!targetNorm || targetNorm.length < 3) return null;
+
+  const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT, null);
+  const textNodes = [];
+  let node;
+  while ((node = walker.nextNode())) {
+    if (!node.nodeValue) continue;
+    const parentEl = node.parentElement;
+    if (parentEl && parentEl.closest('.fact-conflict')) continue;
+    textNodes.push(node);
+  }
+  if (textNodes.length === 0) return null;
+
+  // Build normalized flat text + exact mapping back to (node, offset)
+  const chars = [];
+  const map = [];
+  let prevWasSpace = true;
+
+  for (const tn of textNodes) {
+    const val = tn.nodeValue;
+    for (let i = 0; i < val.length; i++) {
+      const ch = val[i];
+      const isWs = /[\s\u00a0]/.test(ch);
+      if (isWs) {
+        if (!prevWasSpace) {
+          chars.push(' ');
+          map.push({ node: tn, offset: i });
+          prevWasSpace = true;
+        }
+      } else {
+        chars.push(ch.toLowerCase());
+        map.push({ node: tn, offset: i });
+        prevWasSpace = false;
+      }
+    }
+  }
+
+  const flat = chars.join('');
+  let matchIdx = flat.indexOf(targetNorm);
+  while (matchIdx !== -1) {
+    const beforeCh = matchIdx > 0 ? flat[matchIdx - 1] : ' ';
+    const afterIdx = matchIdx + targetNorm.length;
+    const afterCh = afterIdx < flat.length ? flat[afterIdx] : ' ';
+    const leftOk = !/[a-z0-9]/i.test(targetNorm[0]) || !/[a-z0-9]/i.test(beforeCh);
+    const rightOk = !/[a-z0-9]/i.test(targetNorm[targetNorm.length - 1]) || !/[a-z0-9]/i.test(afterCh);
+    if (leftOk && rightOk) break;
+    matchIdx = flat.indexOf(targetNorm, matchIdx + 1);
+  }
+  if (matchIdx === -1) return null;
+
+  const startPos = map[matchIdx];
+  const endPos = map[matchIdx + targetNorm.length - 1];
+  const getBlock = (el) => (el && el.closest ? (el.closest('p, div, li, blockquote, h1, h2, h3') || editor) : editor);
+  if (getBlock(startPos.node.parentElement) !== getBlock(endPos.node.parentElement)) {
+    return null;
+  }
+
+  try {
+    const range = document.createRange();
+    range.setStart(startPos.node, startPos.offset);
+    range.setEnd(endPos.node, endPos.offset + 1);
+    const mark = document.createElement('mark');
+    mark.className = extraClass ? `fact-conflict ${extraClass}` : 'fact-conflict';
+    mark.title = `Contradiction: ${flagTitle}`;
+    if (startPos.node === endPos.node) {
+      range.surroundContents(mark);
+    } else {
+      const frag = range.extractContents();
+      mark.appendChild(frag);
+      range.insertNode(mark);
+    }
+    return mark;
+  } catch (e) {
+    return null;
+  }
+}
+
 // Automatically apply visual conflict highlights (.fact-conflict) to story editor text
 function applyConflictHighlightsToEditor() {
   const editor = document.getElementById('storyEditor');
@@ -1203,9 +1290,9 @@ function applyConflictHighlightsToEditor() {
   const existingMarks = Array.from(editor.querySelectorAll('mark.fact-conflict, span.fact-conflict'));
   let modified = false;
   existingMarks.forEach((m) => {
-    const text = m.textContent.trim().toLowerCase();
+    const text = normalizeHighlightStr(m.textContent).toLowerCase();
     const hasMatchingFlag = currentFlags.some((f) => {
-      const q = (f.currentFact || '').trim().toLowerCase();
+      const q = normalizeHighlightStr(f.currentFact).toLowerCase();
       return q && (q.includes(text) || text.includes(q));
     });
     if (!hasMatchingFlag) {
@@ -1223,21 +1310,17 @@ function applyConflictHighlightsToEditor() {
     return;
   }
 
-  let editorHtml = editor.innerHTML;
-
   currentFlags.forEach((flag) => {
-    const rawTarget = (flag.currentFact || '').trim();
+    const rawTarget = normalizeHighlightStr(flag.currentFact);
     if (!rawTarget || rawTarget.length < 3) return;
 
-    // Check candidate text representations (individual sentences first if multi-sentence)
     const sentences = rawTarget.split(/(?<=[.!?]['"”’]?)\s+|\n+/).map(s => s.trim()).filter(s => s.length >= 3);
     const candidates = sentences.length > 1 ? [...sentences, rawTarget] : [rawTarget];
 
-    const conflictSpans = Array.from(editor.querySelectorAll('.fact-conflict'));
-    const existingSpanTexts = conflictSpans.map(s => s.textContent.trim().toLowerCase());
+    const existingSpanTexts = Array.from(editor.querySelectorAll('.fact-conflict')).map(s => normalizeHighlightStr(s.textContent).toLowerCase());
 
     for (const cand of candidates) {
-      const cleanCand = cand.replace(/^['"“”‘’.,!?;:\s]+|['"“”‘’.,!?;:\s]+$/g, '').trim();
+      const cleanCand = normalizeHighlightStr(cand.replace(/^['"“”‘’.,!?;:\s]+|['"“”‘’.,!?;:\s]+$/g, ''));
       if (!cleanCand || cleanCand.length < 3) continue;
 
       // Skip candidate if an existing span already covers it or candidate contains an already-highlighted span
@@ -1246,25 +1329,19 @@ function applyConflictHighlightsToEditor() {
       );
       if (overlaps) continue;
 
-      // Direct match (case-insensitive, avoiding HTML tags)
-      const escaped = cleanCand.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const regex = new RegExp(`(?<!<[^>]*)\\b(${escaped})\\b(?![^<]*>)`, 'i');
-
-      if (regex.test(editorHtml)) {
-        editorHtml = editorHtml.replace(regex, `<mark class="fact-conflict" title="Contradiction: ${flag.title}">$1</mark>`);
+      // 1. Exact DOM Range match (handles &nbsp;, multiple spaces, and inline entity spans)
+      if (wrapPhraseInEditorDom(editor, cleanCand, flag.title)) {
         modified = true;
         break;
       }
 
-      // Subphrase matching for partial sentence matches
+      // 2. Subphrase matching for partial sentence matches
       const words = cleanCand.split(/\s+/).filter((w) => w.length > 2);
       let subMatched = false;
       for (let len = words.length; len >= 2; len--) {
         for (let start = 0; start <= words.length - len; start++) {
-          const phrase = words.slice(start, start + len).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+');
-          const pRegex = new RegExp(`(?<!<[^>]*)\\b(${phrase})\\b(?![^<]*>)`, 'i');
-          if (pRegex.test(editorHtml)) {
-            editorHtml = editorHtml.replace(pRegex, `<mark class="fact-conflict" title="Contradiction: ${flag.title}">$1</mark>`);
+          const phrase = words.slice(start, start + len).join(' ');
+          if (wrapPhraseInEditorDom(editor, phrase, flag.title)) {
             modified = true;
             subMatched = true;
             break;
@@ -1277,7 +1354,6 @@ function applyConflictHighlightsToEditor() {
   });
 
   if (modified) {
-    editor.innerHTML = editorHtml;
     saveCurrentEditorContentToState();
   }
 }
@@ -1322,45 +1398,32 @@ function focusFlagInEditor(flagIdOrText) {
 
   // Exact span match first
   for (const cand of candidates) {
-    const cleanCand = cand.replace(/^['"“”‘’.,!?;:\s]+|['"“”‘’.,!?;:\s]+$/g, '').trim().toLowerCase();
-    targetElement = conflictSpans.find(span => span.textContent.trim().toLowerCase() === cleanCand);
+    const cleanCand = normalizeHighlightStr(cand.replace(/^['"“”‘’.,!?;:\s]+|['"“”‘’.,!?;:\s]+$/g, '')).toLowerCase();
+    targetElement = conflictSpans.find(span => normalizeHighlightStr(span.textContent).toLowerCase() === cleanCand);
     if (targetElement) break;
   }
 
   // Non-overlapping substring span match
   if (!targetElement) {
     for (const cand of candidates) {
-      const cleanCand = cand.replace(/^['"“”‘’.,!?;:\s]+|['"“”‘’.,!?;:\s]+$/g, '').trim().toLowerCase();
+      const cleanCand = normalizeHighlightStr(cand.replace(/^['"“”‘’.,!?;:\s]+|['"“”‘’.,!?;:\s]+$/g, '')).toLowerCase();
       targetElement = conflictSpans.find(span => {
-        const st = span.textContent.trim().toLowerCase();
+        const st = normalizeHighlightStr(span.textContent).toLowerCase();
         return (cleanCand.includes(st) || st.includes(cleanCand));
       });
       if (targetElement) break;
     }
   }
 
-  // 4. If not wrapped in a conflict span, find raw text dynamically (case-insensitive) and wrap it
+  // 4. If not wrapped in a conflict span, wrap via normalized DOM Range highlighter
   if (!targetElement && rawTarget) {
-    const editorHtml = editor.innerHTML;
-    let matchedText = null;
-
     for (const cand of candidates) {
-      const cleanCand = cand.replace(/^['"“”‘’.,!?;:\s]+|['"“”‘’.,!?;:\s]+$/g, '').trim();
-      const escaped = cleanCand.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const directMatch = editorHtml.match(new RegExp(`(?<!<[^>]*)\\b(${escaped})\\b(?![^<]*>)`, 'i'));
-      if (directMatch) {
-        matchedText = directMatch[0];
+      const cleanCand = normalizeHighlightStr(cand.replace(/^['"“”‘’.,!?;:\s]+|['"“”‘’.,!?;:\s]+$/g, ''));
+      targetElement = wrapPhraseInEditorDom(editor, cleanCand, flag.title, 'conflict-focus-flash');
+      if (targetElement) {
+        saveCurrentEditorContentToState();
         break;
       }
-    }
-
-    if (matchedText) {
-      editor.innerHTML = editorHtml.replace(
-        matchedText,
-        `<mark id="flaggedConflictSpan" class="fact-conflict conflict-focus-flash" title="Contradiction: ${flag.title}">${matchedText}</mark>`
-      );
-      targetElement = document.getElementById('flaggedConflictSpan');
-      saveCurrentEditorContentToState();
     }
   }
 
