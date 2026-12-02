@@ -3811,18 +3811,13 @@ function getDialogueSuggestionsHtml(character, situation, optionsList = null, se
   `).join('');
 }
 
-// Audio playback state for dialogue voice and soundscape background layer
+// Audio playback state for dialogue voice
 let activeVoiceAudio = null;
-let activeSoundscapeAudio = null;
 
 function stopActivePlayback() {
   if (activeVoiceAudio) {
     try { activeVoiceAudio.pause(); } catch (e) {}
     activeVoiceAudio = null;
-  }
-  if (activeSoundscapeAudio) {
-    try { activeSoundscapeAudio.pause(); } catch (e) {}
-    activeSoundscapeAudio = null;
   }
   if (currentTtsAudio) {
     try { currentTtsAudio.pause(); } catch (e) {}
@@ -3837,7 +3832,7 @@ window.playDialogueAudio = async function(encodedLine, emotion, intensity, btn, 
   stopActivePlayback();
   const line = decodeURIComponent(encodedLine);
   const origHtml = btn.innerHTML;
-  btn.innerHTML = '⏳ Loading Soundscape...';
+  btn.innerHTML = '⏳ Generating Voice...';
   btn.disabled = true;
 
   await ensureBackendStory();
@@ -3857,44 +3852,23 @@ window.playDialogueAudio = async function(encodedLine, emotion, intensity, btn, 
           character: charSelect,
           situation: situation || `${charSelect} in ${appState.storyTitle || 'the story'}`,
           context: context,
-          include_soundscape: true,
+          include_soundscape: false,
         }),
       });
       if (res.ok) {
         const data = await res.json();
-        const soundscapeVol = Math.max(0.50, Math.min(0.85, data.soundscape_volume || 0.60));
-
-        if (data.soundscape_url) {
-          const fullSoundscapeUrl = (data.soundscape_url.startsWith('http') ? '' : API_BASE) + data.soundscape_url;
-          activeSoundscapeAudio = new Audio(fullSoundscapeUrl);
-          activeSoundscapeAudio.volume = soundscapeVol;
-          activeSoundscapeAudio.loop = true;
-          activeSoundscapeAudio.play().catch(e => console.debug('Soundscape audio play error:', e));
-
-          btn.innerHTML = '🔊 Playing with Soundscape...';
-          const soundscapeName = data.soundscape_plan?.setting || 'Scene Atmosphere';
-          const gLabel = data.character_gender === 'female' ? 'Female Voice' : 'Male Voice';
-          showToast(`🎧 Soundscape Active: "${soundscapeName}" • ${charSelect} (${gLabel})`);
-        } else {
-          btn.innerHTML = '🔊 Playing...';
-        }
+        btn.innerHTML = '🔊 Playing...';
 
         if (data.audio_url) {
+          const gLabel = data.character_gender === 'female' ? 'Female Voice' : 'Male Voice';
+          if (charSelect) {
+            showToast(`🔊 ${charSelect} (${gLabel}) • ${emotion}`);
+          }
+
           const fullAudioUrl = (data.audio_url.startsWith('http') ? '' : API_BASE) + data.audio_url;
           activeVoiceAudio = new Audio(fullAudioUrl);
 
           activeVoiceAudio.onended = () => {
-            if (activeSoundscapeAudio) {
-              const bg = activeSoundscapeAudio;
-              const fade = setInterval(() => {
-                if (bg && bg.volume > 0.03) {
-                  bg.volume = Math.max(0, bg.volume - 0.03);
-                } else {
-                  clearInterval(fade);
-                  try { bg.pause(); } catch (e) {}
-                }
-              }, 40);
-            }
             btn.innerHTML = origHtml;
             btn.disabled = false;
           };
@@ -4271,18 +4245,6 @@ function renderVoiceStudioHtml() {
             </div>
             <input id="ttsIntensitySlider" type="range" min="10" max="100" value="75" class="w-full accent-teal-500 cursor-pointer" />
           </div>
-        </div>
-
-        <!-- Ambient Soundscape Indicator Box -->
-        <div id="ttsSoundscapeIndicator" class="flex items-center justify-between text-[11px] px-3 py-2 rounded-lg bg-teal-500/10 border border-teal-500/20 text-teal-300">
-          <div class="truncate flex items-center gap-1.5">
-            <span>🎧</span>
-            <div>
-              <span class="font-bold">Soundscape:</span>
-              <span id="ttsSoundscapeDesc" class="app-text-secondary ml-1">Auto-tuned to emotion & scene</span>
-            </div>
-          </div>
-          <span id="ttsSoundscapeVolBadge" class="text-[10px] px-2 py-0.5 rounded bg-teal-500/20 text-teal-300 font-semibold shrink-0">Mix: 18%</span>
         </div>
 
         <div class="flex items-center gap-2 pt-1">
@@ -4812,7 +4774,7 @@ function bindVoiceStudioEvents() {
 
     const charHint = activeChar || (detectGenderLocally('', text) === 'female' ? 'Sohini' : 'Ram');
     const genderTag = detectGenderLocally(activeChar, text) === 'female' ? 'Female Voice' : 'Male Voice';
-    if (statusLabel) statusLabel.textContent = `Generating ${charHint} (${genderTag}) & Soundscape...`;
+    if (statusLabel) statusLabel.textContent = `Generating ${charHint} (${genderTag}, ${emotion})...`;
 
     await ensureBackendStory();
 
@@ -4827,7 +4789,7 @@ function bindVoiceStudioEvents() {
             character: activeChar,
             situation: activeChar ? `${activeChar} speaking in Voice Studio` : 'Voice Studio scene recording',
             context: context,
-            include_soundscape: true,
+            include_soundscape: false,
           }),
         });
         if (res.ok) {
@@ -4839,42 +4801,10 @@ function bindVoiceStudioEvents() {
             currentTtsAudio = new Audio(fullAudioUrl);
             activeVoiceAudio = currentTtsAudio;
 
-            if (data.soundscape_url) {
-              const fullSoundscapeUrl = (data.soundscape_url.startsWith('http') ? '' : API_BASE) + data.soundscape_url;
-              activeSoundscapeAudio = new Audio(fullSoundscapeUrl);
-              const soundscapeVol = Math.max(0.50, Math.min(0.85, data.soundscape_volume || 0.60));
-              activeSoundscapeAudio.volume = soundscapeVol;
-              activeSoundscapeAudio.loop = true;
-              activeSoundscapeAudio.play().catch(e => console.debug('Soundscape audio play error:', e));
-
-              const descElem = document.getElementById('ttsSoundscapeDesc');
-              if (descElem) {
-                descElem.textContent = `${data.soundscape_plan?.setting || 'Scene Atmosphere'} (${data.soundscape_plan?.mood || emotion})`;
-              }
-              const volBadge = document.getElementById('ttsSoundscapeVolBadge');
-              if (volBadge) {
-                volBadge.textContent = `Mix: ${Math.round(soundscapeVol * 100)}%`;
-              }
-
-              const voiceLabel = data.character_gender === 'female' ? 'Female (Jenny)' : 'Male (Christopher)';
-              if (statusLabel) statusLabel.textContent = `🔊 Playing: ${voiceLabel} • Soundscape (${emotion} at ${intensity * 10}%)`;
-            } else {
-              const voiceLabel = data.character_gender === 'female' ? 'Female (Jenny)' : 'Male (Christopher)';
-              if (statusLabel) statusLabel.textContent = `🔊 Playing: ${voiceLabel} (${emotion} at ${intensity * 10}%)`;
-            }
+            const voiceLabel = data.character_gender === 'female' ? 'Female (Jenny)' : 'Male (Christopher)';
+            if (statusLabel) statusLabel.textContent = `🔊 Playing: ${voiceLabel} (${emotion} at ${intensity * 10}%)`;
 
             currentTtsAudio.onended = () => {
-              if (activeSoundscapeAudio) {
-                const bg = activeSoundscapeAudio;
-                const fade = setInterval(() => {
-                  if (bg && bg.volume > 0.03) {
-                    bg.volume = Math.max(0, bg.volume - 0.03);
-                  } else {
-                    clearInterval(fade);
-                    try { bg.pause(); } catch (e) {}
-                  }
-                }, 40);
-              }
               if (statusLabel) statusLabel.textContent = 'AI & Speech API Ready';
             };
 
@@ -4900,15 +4830,9 @@ function bindVoiceStudioEvents() {
     pauseBtn.onclick = () => {
       if (currentTtsAudio && !currentTtsAudio.paused) {
         currentTtsAudio.pause();
-        if (activeSoundscapeAudio) {
-          try { activeSoundscapeAudio.pause(); } catch (e) {}
-        }
         if (statusLabel) statusLabel.textContent = 'Paused';
       } else if (currentTtsAudio && currentTtsAudio.paused) {
         currentTtsAudio.play().catch(() => {});
-        if (activeSoundscapeAudio) {
-          activeSoundscapeAudio.play().catch(() => {});
-        }
         if (statusLabel) statusLabel.textContent = '🔊 Resumed';
       } else if (window.speechSynthesis && window.speechSynthesis.speaking) {
         window.speechSynthesis.pause();
@@ -4922,11 +4846,7 @@ function bindVoiceStudioEvents() {
       if (currentTtsAudio) {
         currentTtsAudio.currentTime = 0;
         currentTtsAudio.play().catch(() => {});
-        if (activeSoundscapeAudio) {
-          activeSoundscapeAudio.currentTime = 0;
-          activeSoundscapeAudio.play().catch(() => {});
-        }
-        if (statusLabel) statusLabel.textContent = '🔊 Replaying with Soundscape...';
+        if (statusLabel) statusLabel.textContent = '🔊 Replaying voice...';
       } else {
         playVoice();
       }
@@ -4985,17 +4905,6 @@ function playSpeechSynthesis(text, emotion, characterHint) {
   }
 
   utterance.onend = () => {
-    if (activeSoundscapeAudio) {
-      const bg = activeSoundscapeAudio;
-      const fade = setInterval(() => {
-        if (bg && bg.volume > 0.03) {
-          bg.volume = Math.max(0, bg.volume - 0.03);
-        } else {
-          clearInterval(fade);
-          try { bg.pause(); } catch (e) {}
-        }
-      }, 40);
-    }
     if (statusLabel) statusLabel.textContent = 'AI & Speech API Ready';
   };
 
