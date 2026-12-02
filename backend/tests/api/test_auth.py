@@ -58,3 +58,94 @@ def test_register_and_login(client: TestClient):
     otp_bad = client.post("/auth/verify-otp", json={"otp": "999999"})
     assert otp_bad.status_code == 400
 
+
+def test_real_email_otp_webhook_flow(client: TestClient, monkeypatch):
+    from app.core.config import settings
+    from app.services import otp_service
+
+    sent_payloads = []
+
+    class FakeResponse:
+        status_code = 200
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"ok": True, "sent": True}
+
+    def fake_post(url, json=None, follow_redirects=False, timeout=None):
+        assert follow_redirects is True
+        sent_payloads.append({"url": url, "json": json})
+        return FakeResponse()
+
+    monkeypatch.setattr(settings, "OTP_WEBHOOK_URL", "https://script.google.com/macros/s/fake/exec")
+    monkeypatch.setattr(settings, "OTP_WEBHOOK_SECRET", "my_secret")
+    monkeypatch.setattr(otp_service.httpx, "post", fake_post)
+
+    # 1. Request registration OTP
+    r_send = client.post(
+        "/auth/send-otp",
+        json={"email": "newauthor@example.com", "purpose": "register", "name": "New Author"},
+    )
+    assert r_send.status_code == 200
+    assert r_send.json()["delivery"] == "email"
+    assert len(sent_payloads) == 1
+    reg_otp = sent_payloads[0]["json"]["otp"]
+    assert len(reg_otp) == 6 and reg_otp.isdigit()
+    assert sent_payloads[0]["json"]["secret"] == "my_secret"
+
+    # 2. Hardcoded 123456 must NOT work when webhook is active
+    r_bad_reg = client.post(
+        "/auth/register",
+        json={"email": "newauthor@example.com", "password": "password123", "otp": "123456"},
+    )
+    assert r_bad_reg.status_code == 400
+
+    # 3. Valid email OTP registers the user
+    r_reg = client.post(
+        "/auth/register",
+        json={"email": "newauthor@example.com", "password": "password123", "otp": reg_otp},
+    )
+    assert r_reg.status_code == 201
+
+    # 4. Wrong password on login send-otp fails without sending email
+    r_bad_pw = client.post(
+        "/auth/send-otp",
+        json={"email": "newauthor@example.com", "password": "wrong", "purpose": "login"},
+    )
+    assert r_bad_pw.status_code == 401
+    assert len(sent_payloads) == 1
+
+    # 5. Correct password sends login OTP
+    r_login_send = client.post(
+        "/auth/send-otp",
+        json={"email": "newauthor@example.com", "password": "password123", "purpose": "login"},
+    )
+    assert r_login_send.status_code == 200
+    assert len(sent_payloads) == 2
+    login_otp = sent_payloads[1]["json"]["otp"]
+
+    # 6. Hardcoded 123456 fails for real user login
+    r_bad_login = client.post(
+        "/auth/login",
+        json={"email": "newauthor@example.com", "password": "password123", "otp": "123456"},
+    )
+    assert r_bad_login.status_code == 400
+
+    # 7. Real email OTP logs in and issues JWT
+    r_login = client.post(
+        "/auth/login",
+        json={"email": "newauthor@example.com", "password": "password123", "otp": login_otp},
+    )
+    assert r_login.status_code == 200
+    assert "access_token" in r_login.json()
+
+    # 8. Reusing consumed OTP fails
+    r_reuse = client.post(
+        "/auth/login",
+        json={"email": "newauthor@example.com", "password": "password123", "otp": login_otp},
+    )
+    assert r_reuse.status_code == 400
+
+

@@ -5,6 +5,7 @@ from app.models.entity import Entity
 from app.models.fact import Fact
 from app.models.rule import Rule
 from app.models.flag import Flag
+from app.models.otp import EmailOTP
 
 __all__ = [
     "User",
@@ -14,5 +15,6 @@ __all__ = [
     "Fact",
     "Rule",
     "Flag",
+    "EmailOTP",
 ]
 

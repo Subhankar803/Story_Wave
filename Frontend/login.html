@@ -152,14 +152,17 @@
               type="text"
               id="otpInput"
               class="form-input otp-code-input"
-              placeholder="123456"
+              placeholder="••••••"
               maxlength="6"
               inputmode="numeric"
               autocomplete="one-time-code"
               required
             />
           </div>
-          <p class="form-helper" style="margin-top: 8px; font-size: 0.8rem; color: var(--text-muted); text-align: center;">
+          <p id="emailOtpHelper" class="form-helper" style="margin-top: 8px; font-size: 0.8rem; color: var(--text-muted); text-align: center;">
+            Check your inbox (and Spam folder) for the 6-digit verification code.
+          </p>
+          <p id="demoOtpHelper" class="form-helper" style="display: none; margin-top: 6px; font-size: 0.8rem; color: var(--text-muted); text-align: center;">
             Demo Verification Code: <strong id="fillDemoOtpBtn" style="color: var(--accent); letter-spacing: 0.05em; cursor: pointer; text-decoration: underline;" title="Click to fill 123456">123456</strong>
           </p>
         </div>
@@ -168,9 +171,12 @@
           <span>Verify & Enter Studio</span>
         </button>
 
-        <div style="text-align: center; margin-top: 14px;">
+        <div style="display: flex; align-items: center; justify-content: space-between; margin-top: 14px;">
           <button type="button" id="backToLoginBtn" class="btn-text-link" style="color: var(--text-muted); font-size: 0.84rem; cursor: pointer; background: none; border: none;">
             ← Back to Sign In
+          </button>
+          <button type="button" id="resendLoginOtpBtn" class="btn-text-link" style="font-size: 0.84rem;">
+            Resend Code
           </button>
         </div>
       </form>

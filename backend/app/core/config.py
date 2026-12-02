@@ -42,6 +42,12 @@ class Settings(BaseSettings):
     USE_NLI_FILTER: bool = False
     EMBEDDINGS_MODEL: str = "gemini"
 
+    # Email OTP delivery via Google Apps Script (script.google.com)
+    OTP_WEBHOOK_URL: str | None = None
+    OTP_WEBHOOK_SECRET: str | None = None
+    OTP_EXPIRE_MINUTES: int = 10
+    DEMO_EMAIL: str = "writer@storywave.ai"
+
     @field_validator("CORS_ORIGINS", mode="before")
     @classmethod
     def assemble_cors_origins(cls, v: Union[str, List[str]]) -> List[str]:

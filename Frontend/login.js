@@ -149,9 +149,10 @@ function hideAlert() {
   if (alertBox) alertBox.style.display = 'none';
 }
 
-// Handle login form submission and transition to 2-step verification
+// Handle login form submission -> verify password & send real email OTP
 function initLoginForm() {
   const form = document.getElementById('loginForm');
+  const submitBtn = document.getElementById('loginSubmitBtn');
   if (!form) return;
 
   form.addEventListener('submit', async (e) => {
@@ -162,20 +163,17 @@ function initLoginForm() {
     const password = document.getElementById('passwordInput').value;
     const rememberMe = document.getElementById('rememberMeInput').checked;
 
-    // 1. Basic input validation
     if (!email || !password) {
       showAlert('Please enter both your email address and password.');
       return;
     }
 
-    // 2. Email format validation
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     if (!emailRegex.test(email)) {
       showAlert('Please enter a valid email address (e.g. writer@storywave.ai).');
       return;
     }
 
-    // 3. Load locally cached users for name lookup / offline fallback
     let registeredUsers = [];
     try {
       const stored = localStorage.getItem('storyWaveUsers_v1') || localStorage.getItem('storyBibleUsers_v1');
@@ -187,36 +185,70 @@ function initLoginForm() {
     const matched = registeredUsers.find((u) => u.email.toLowerCase() === email && u.password === password);
     const localMatch = registeredUsers.find((u) => u.email.toLowerCase() === email);
     let authenticatedUser = null;
+    let deliveryMode = 'email';
 
-    // Verify directly against Backend PostgreSQL / SQLite database first (works across any device!)
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Sending Verification Code...';
+    }
+
     try {
-      const res = await fetch(`${API_BASE}/auth/login`, {
+      const res = await fetch(`${API_BASE}/auth/send-otp`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: email, password: password })
+        body: JSON.stringify({
+          email: email,
+          password: password,
+          purpose: 'login',
+          name: (localMatch && localMatch.name) || ''
+        })
       });
+      const data = await res.json().catch(() => ({}));
       if (res.ok) {
-        const tokenData = await res.json().catch(() => ({}));
-        if (tokenData.access_token) {
-          localStorage.setItem('storyWaveToken', tokenData.access_token);
-        }
+        deliveryMode = data.delivery || 'email';
         const rawHandle = email.split('@')[0].replace(/[._-]+/g, ' ');
         const formattedName = rawHandle.replace(/\b\w/g, (c) => c.toUpperCase());
         authenticatedUser = {
           name: (localMatch && localMatch.name) || (email === DEMO_ACCOUNT.email ? DEMO_ACCOUNT.name : formattedName),
           email: email
         };
-      } else if (res.status === 401 && (matched || (email === DEMO_ACCOUNT.email && password === DEMO_ACCOUNT.password))) {
-        authenticatedUser = matched
-          ? { name: matched.name, email: matched.email }
-          : { name: DEMO_ACCOUNT.name, email: DEMO_ACCOUNT.email };
+      } else if (res.status === 401 && matched) {
+        // User registered locally earlier before DB sync — sync & retry
+        await fetch(`${API_BASE}/auth/register`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: email, password: password })
+        }).catch(() => {});
+        const retryRes = await fetch(`${API_BASE}/auth/send-otp`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: email, password: password, purpose: 'login', name: matched.name || '' })
+        });
+        const retryData = await retryRes.json().catch(() => ({}));
+        if (retryRes.ok) {
+          deliveryMode = retryData.delivery || 'email';
+          authenticatedUser = { name: matched.name, email: matched.email };
+        }
+      } else if (res.status !== 401) {
+        showAlert(data.detail || 'Could not send verification email.');
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.textContent = 'Sign In to Dashboard';
+        }
+        return;
       }
     } catch (err) {
       // Offline fallback to local storage
+      deliveryMode = 'demo';
       if (matched) {
         authenticatedUser = { name: matched.name, email: matched.email };
       } else if (email === DEMO_ACCOUNT.email && password === DEMO_ACCOUNT.password) {
         authenticatedUser = { name: DEMO_ACCOUNT.name, email: DEMO_ACCOUNT.email };
+      }
+    } finally {
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Sign In to Dashboard';
       }
     }
 
@@ -225,7 +257,6 @@ function initLoginForm() {
       return;
     }
 
-    // 4. Handle remember me option
     if (rememberMe) {
       localStorage.setItem('storyWaveRememberEmail_v1', email);
       localStorage.setItem('storyBibleRememberEmail_v1', email);
@@ -234,11 +265,11 @@ function initLoginForm() {
       localStorage.removeItem('storyBibleRememberEmail_v1');
     }
 
-    // 5. Store pending user and transition to Step 2: Two-Step Verification (OTP: 123456)
     pendingAuthenticatedUser = {
       name: authenticatedUser.name,
       email: authenticatedUser.email,
-      password: password
+      password: password,
+      deliveryMode: deliveryMode
     };
 
     form.style.display = 'none';
@@ -248,11 +279,25 @@ function initLoginForm() {
       otpForm.style.display = 'block';
     }
 
+    const demoHelper = document.getElementById('demoOtpHelper');
+    const emailHelper = document.getElementById('emailOtpHelper');
+    if (deliveryMode === 'demo' || email === DEMO_ACCOUNT.email) {
+      if (demoHelper) demoHelper.style.display = 'block';
+      if (emailHelper) emailHelper.style.display = 'none';
+    } else {
+      if (demoHelper) demoHelper.style.display = 'none';
+      if (emailHelper) emailHelper.style.display = 'block';
+    }
+
     const authHeading = document.getElementById('authHeading');
     if (authHeading) authHeading.textContent = 'Two-Step Verification';
 
     const authSubheading = document.getElementById('authSubheading');
-    if (authSubheading) authSubheading.textContent = `Security code sent for ${authenticatedUser.email}. Enter demo OTP 123456 to proceed.`;
+    if (authSubheading) {
+      authSubheading.textContent = deliveryMode === 'demo' || email === DEMO_ACCOUNT.email
+        ? `Demo security checkpoint for ${authenticatedUser.email}. Enter OTP 123456 to proceed.`
+        : `We sent a 6-digit verification code to ${authenticatedUser.email}.`;
+    }
 
     const otpInput = document.getElementById('otpInput');
     if (otpInput) {
@@ -260,23 +305,28 @@ function initLoginForm() {
       otpInput.focus();
     }
 
-    showAlert('Security check: Enter the 6-digit verification code (123456)', true);
+    showAlert(
+      deliveryMode === 'demo' || email === DEMO_ACCOUNT.email
+        ? 'Security check: Enter the 6-digit demo code (123456)'
+        : `Verification code sent to ${authenticatedUser.email}! Check your inbox.`,
+      true
+    );
   });
 }
 
-// Handle two-step verification (OTP code check)
+// Handle two-step verification (real email OTP check via backend)
 function initOtpForm() {
   const otpForm = document.getElementById('otpForm');
   const otpInput = document.getElementById('otpInput');
   const otpSubmitBtn = document.getElementById('otpSubmitBtn');
   const backBtn = document.getElementById('backToLoginBtn');
+  const resendBtn = document.getElementById('resendLoginOtpBtn');
   const loginForm = document.getElementById('loginForm');
   const authHeading = document.getElementById('authHeading');
   const authSubheading = document.getElementById('authSubheading');
 
   if (!otpForm) return;
 
-  // Verify OTP submission and authenticate with backend SQLite DB
   otpForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     hideAlert();
@@ -288,10 +338,8 @@ function initOtpForm() {
     }
 
     const enteredOtp = otpInput ? otpInput.value.trim() : '';
-
-    // Two-step verification check: hardcoded to 123456 as requested
-    if (enteredOtp !== '123456') {
-      showAlert('Invalid verification code. Please enter 123456.');
+    if (!/^\d{6}$/.test(enteredOtp)) {
+      showAlert('Please enter the 6-digit numeric verification code.');
       if (otpInput) {
         otpInput.focus();
         otpInput.select();
@@ -301,45 +349,47 @@ function initOtpForm() {
 
     if (otpSubmitBtn) {
       otpSubmitBtn.disabled = true;
-      otpSubmitBtn.textContent = 'Connecting to Database...';
+      otpSubmitBtn.textContent = 'Verifying Code...';
     }
 
-    // Call Backend API /auth/login with credentials & OTP to get JWT token for SQLite DB operations
     try {
       const email = pendingAuthenticatedUser.email;
       const password = pendingAuthenticatedUser.password || 'password123';
-      let res = await fetch(`${API_BASE}/auth/login`, {
+      const res = await fetch(`${API_BASE}/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: email, password: password, otp: '123456' })
+        body: JSON.stringify({ email: email, password: password, otp: enteredOtp })
       });
 
       if (!res.ok) {
-        // If user is not yet in SQLite DB, register now and login
-        await fetch(`${API_BASE}/auth/register`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email: email, password: password })
-        }).catch(() => {});
-
-        res = await fetch(`${API_BASE}/auth/login`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email: email, password: password, otp: '123456' })
-        });
+        const errData = await res.json().catch(() => ({}));
+        showAlert(errData.detail || 'Invalid or expired verification code.');
+        if (otpSubmitBtn) {
+          otpSubmitBtn.disabled = false;
+          otpSubmitBtn.textContent = 'Verify & Enter Studio';
+        }
+        if (otpInput) {
+          otpInput.focus();
+          otpInput.select();
+        }
+        return;
       }
 
-      if (res.ok) {
-        const tokenData = await res.json();
-        if (tokenData.access_token) {
-          localStorage.setItem('storyWaveToken', tokenData.access_token);
-        }
+      const tokenData = await res.json();
+      if (tokenData.access_token) {
+        localStorage.setItem('storyWaveToken', tokenData.access_token);
       }
     } catch (err) {
-      console.warn('Backend API login warning (continuing with session):', err);
+      if (pendingAuthenticatedUser.deliveryMode !== 'demo' || enteredOtp !== '123456') {
+        showAlert('Network error verifying OTP. Please check your connection and try again.');
+        if (otpSubmitBtn) {
+          otpSubmitBtn.disabled = false;
+          otpSubmitBtn.textContent = 'Verify & Enter Studio';
+        }
+        return;
+      }
     }
 
-    // Store active user session in localStorage
     const sessionData = JSON.stringify({
       name: pendingAuthenticatedUser.name,
       email: pendingAuthenticatedUser.email,
@@ -350,7 +400,7 @@ function initOtpForm() {
     localStorage.setItem('storyBibleCurrentUser_v1', sessionData);
     localStorage.removeItem('storyWaveGuestUsageCount_v1');
 
-    showAlert(`Two-step verification verified! Welcome back, ${pendingAuthenticatedUser.name}!`, true);
+    showAlert(`Verification succeeded! Welcome back, ${pendingAuthenticatedUser.name}!`, true);
     if (otpSubmitBtn) {
       otpSubmitBtn.textContent = 'Opening Studio...';
     }
@@ -360,14 +410,46 @@ function initOtpForm() {
     }, 500);
   });
 
-  // Back to Sign In button
+  if (resendBtn) {
+    resendBtn.addEventListener('click', async () => {
+      if (!pendingAuthenticatedUser) return;
+      hideAlert();
+      resendBtn.disabled = true;
+      resendBtn.textContent = 'Sending...';
+      try {
+        const res = await fetch(`${API_BASE}/auth/send-otp`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email: pendingAuthenticatedUser.email,
+            password: pendingAuthenticatedUser.password,
+            purpose: 'login',
+            name: pendingAuthenticatedUser.name
+          })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok) {
+          showAlert(data.message || 'New verification code sent to your email!', true);
+        } else {
+          showAlert(data.detail || 'Could not resend verification code.');
+        }
+      } catch (err) {
+        showAlert('Network error while resending code.');
+      } finally {
+        setTimeout(() => {
+          resendBtn.disabled = false;
+          resendBtn.textContent = 'Resend Code';
+        }, 15000);
+      }
+    });
+  }
+
   if (backBtn) {
     backBtn.addEventListener('click', () => {
       resetToLoginForm();
     });
   }
 
-  // Click-to-fill demo OTP code helper
   const fillDemoOtpBtn = document.getElementById('fillDemoOtpBtn');
   if (fillDemoOtpBtn && otpInput) {
     fillDemoOtpBtn.addEventListener('click', () => {
