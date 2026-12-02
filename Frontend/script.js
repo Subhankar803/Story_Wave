@@ -1400,31 +1400,57 @@ async function quickFixFlag(flagId) {
   let replacement = '';
   let isWarehouseFloorboards = false;
 
-  // 1. Love / Relationship / Character affection rules
-  if (currentFactLow.includes('love') || explanationLow.includes('love') || previousFactLow.includes('love') || currentFactLow.includes('bithika') || previousFactLow.includes('bithika')) {
-    const textToScan = (flag.currentFact || '') + ' ' + editorText;
-    const negMatch = textToScan.match(/\b(does not love|doesn't love|did not love|didn't love|never loved|cannot love)\s+([a-zA-Z\s]+?)(?=[.,!?;:\n"<]|$)/i);
-    const hateMatch = textToScan.match(/\b(hates|hated|despises)\s+([a-zA-Z\s]+?)(?=[.,!?;:\n"<]|$)/i);
+  // 1. Relationship / Affection / Preference rules (e.g. "Meera hates Arjun" vs "Meera likes Arjun" / "Meera does not hate Arjun", "I love coding" vs "I don't like programming")
+  const AFFECTION_VERB_RE = /\b(love[sd]?|like[sd]?|adore[sd]?|cherish(?:es|ed)?|trust(?:s|ed)?|admire[sd]?|care[sd]?\s+(?:deeply\s+)?for|fond\s+of|befriend(?:s|ed)?|forgive[ns]?|support(?:s|ed)?|respect(?:s|ed)?|hate[sd]?|dislike[sd]?|despise[sd]?|detest[sd]?|loathe[sd]?|resent(?:s|ed)?|distrust(?:s|ed)?)\b/i;
+  const cleanRuleText = (flag.previousFact || '')
+    .replace(/^Rule(?:\s+established\s+by\s+author)?:?\s*/i, '')
+    .replace(/^[a-zA-Z\s]+:\s*/, '')
+    .trim();
+  const ruleAffMatch = cleanRuleText.match(AFFECTION_VERB_RE);
+  const sceneAffMatch = (flag.currentFact || editorText).match(AFFECTION_VERB_RE);
+
+  if (ruleAffMatch || currentFactLow.includes('love') || explanationLow.includes('love') || previousFactLow.includes('love') || currentFactLow.includes('bithika') || previousFactLow.includes('bithika')) {
+    const ruleVerb = ruleAffMatch ? ruleAffMatch[1] : 'loves';
+    const ruleBaseWord = ruleVerb.toLowerCase().split(/\s+/)[0];
+    const ruleNegMatch = cleanRuleText.match(/\b(does\s+not|doesn't|do\s+not|don't|did\s+not|didn't|never|cannot|can't|no\s+longer)\s+(love|like|adore|trust|hate|dislike|despise|detest|loathe|resent)\b/i);
+    const ruleTargetRaw = cleanRuleText.slice((ruleAffMatch?.index || 0) + (ruleVerb?.length || 0)).replace(/^(?:only|solely|a|an|the)\s+/i, '').trim();
+    const ruleTargetWord = (ruleTargetRaw.match(/[a-zA-Z]+/) || [''])[0];
+
+    // Canonical replacement verb phrase dictated by the rule
+    const canonicalVerbPhrase = ruleNegMatch ? `${ruleNegMatch[1]} ${ruleNegMatch[2]}` : ruleVerb;
+
+    const textToScan = flag.currentFact || editorText;
+    const negSceneRegex = /\b(does\s+not|doesn't|do\s+not|don't|did\s+not|didn't|never|cannot|can't|no\s+longer)\s+(love[sd]?|like[sd]?|adore[sd]?|trust(?:s|ed)?|hate[sd]?|dislike[sd]?|despise[sd]?|detest[sd]?|loathe[sd]?|resent(?:s|ed)?)\s+([a-zA-Z][a-zA-Z\s]{0,30}?)(?=[.,!?;:\n"<]|$)/i;
+    const oppVerbRegex = /\b(love[sd]?|like[sd]?|adore[sd]?|cherish(?:es|ed)?|trust(?:s|ed)?|admire[sd]?|care[sd]?\s+(?:deeply\s+)?for|is\s+fond\s+of|fond\s+of|hate[sd]?|dislike[sd]?|despise[sd]?|detest[sd]?|loathe[sd]?|resent(?:s|ed)?|distrust(?:s|ed)?)\s+([a-zA-Z][a-zA-Z\s]{0,30}?)(?=[.,!?;:\n"<]|$)/i;
+
+    const negMatch = textToScan.match(negSceneRegex);
+    const oppMatch = !negMatch ? textToScan.match(oppVerbRegex) : null;
 
     if (negMatch) {
-      const targetEntity = negMatch[2].trim();
-      targetPattern = new RegExp(`\\b(?:does not love|doesn't love|did not love|didn't love|never loved|cannot love)\\s+${targetEntity.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
-      replacement = `truly loves ${targetEntity}`;
-    } else if (hateMatch) {
-      const targetEntity = hateMatch[2].trim();
-      targetPattern = new RegExp(`\\b(?:hates|hated|despises)\\s+${targetEntity.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
-      replacement = `cares deeply for ${targetEntity}`;
-    } else {
-      const ruleTarget = (flag.previousFact || '').match(/\bloves?\s+([a-zA-Z]+)/i)?.[1] || 'their true love';
-      const sceneOtherMatch = editorText.match(/\bloves?\s+([a-zA-Z]+)/i);
-      if (sceneOtherMatch && sceneOtherMatch[1].toLowerCase() !== ruleTarget.toLowerCase()) {
-        targetPattern = new RegExp(`\\bloves?\\s+${sceneOtherMatch[1]}\\b`, 'i');
-        replacement = `remains devoted solely to ${ruleTarget}`;
+      const targetEntity = negMatch[3].trim();
+      const escapedOpp = negMatch[0].trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      targetPattern = new RegExp(escapedOpp, 'i');
+      // Keep the scene's topic noun (e.g. "programming" when rule says "love coding")
+      replacement = `${canonicalVerbPhrase} ${targetEntity}`.trim();
+    } else if (oppMatch) {
+      const targetEntity = oppMatch[2].trim();
+      const matchedVerb = oppMatch[1].toLowerCase().split(/\s+/)[0];
+      const isExclusivity = /\b(only|no one else|solely)\b/i.test(cleanRuleText) && ruleTargetWord && targetEntity.toLowerCase() !== ruleTargetWord.toLowerCase();
+      const escapedOpp = oppMatch[0].trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      targetPattern = new RegExp(escapedOpp, 'i');
+      if (isExclusivity) {
+        replacement = `remains devoted solely to ${ruleTargetWord}`;
       } else {
-        const cleanFact = (flag.currentFact || '').trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        targetPattern = cleanFact ? new RegExp(cleanFact, 'i') : null;
-        replacement = (flag.previousFact || '').replace(/^Rule( established by author)?:?\s*/i, '').replace(/^[a-zA-Z\s]+:\s*/, '').trim() || 'truly loves them';
+        const cleanVerb = canonicalVerbPhrase === matchedVerb ? (ruleBaseWord.startsWith('hate') ? 'hates' : 'loves') : canonicalVerbPhrase;
+        replacement = `${cleanVerb} ${targetEntity}`.trim();
       }
+    } else if (sceneAffMatch) {
+      targetPattern = new RegExp(`\\b${sceneAffMatch[1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
+      replacement = canonicalVerbPhrase;
+    } else {
+      const cleanFact = (flag.currentFact || '').trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      targetPattern = cleanFact ? new RegExp(cleanFact, 'i') : null;
+      replacement = cleanRuleText || 'stays true to established canon';
     }
   }
   // 2. Physical trait conflict
@@ -1514,14 +1540,27 @@ async function quickFixFlag(flagId) {
       replacement = 'almond milk';
     }
   }
-  // 7. General custom author rules
+  // 7. General custom author rules (surgical state/negation fix before full-clause fallback)
   else {
-    const rawVal = (flag.previousFact || '').replace(/^Rule( established by author)?:?\s*/i, '').replace(/^[a-zA-Z\s]+:\s*/, '').trim();
-    if (rawVal) {
-      replacement = rawVal;
-    }
-    if (flag.currentFact) {
-      targetPattern = new RegExp(flag.currentFact.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+    const rawVal = cleanRuleText;
+    const cfText = (flag.currentFact || '').trim();
+    const ruleIsNeg = /\b(not|never|cannot|can't|isn't|doesn't|does not|don't)\b/i.test(rawVal);
+
+    if (!ruleIsNeg && /\b(is|was|are)\s+(?:not|never)\s+([a-zA-Z]+)/i.test(cfText)) {
+      const stM = cfText.match(/\b(is|was|are)\s+(?:not|never)\s+([a-zA-Z]+)/i);
+      targetPattern = new RegExp(stM[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+      replacement = `${stM[1]} ${stM[2]}`;
+    } else if (!ruleIsNeg && /\bisn't\s+([a-zA-Z]+)/i.test(cfText)) {
+      const stM = cfText.match(/\bisn't\s+([a-zA-Z]+)/i);
+      targetPattern = new RegExp(stM[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+      replacement = `is ${stM[1]}`;
+    } else if (ruleIsNeg && /\b(is|was|are)\s+([a-zA-Z]+)/i.test(cfText) && !/\b(?:not|never)\b/i.test(cfText)) {
+      const stM = cfText.match(/\b(is|was|are)\s+([a-zA-Z]+)/i);
+      targetPattern = new RegExp(stM[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+      replacement = `${stM[1]} not ${stM[2]}`;
+    } else {
+      if (rawVal) replacement = rawVal;
+      if (cfText) targetPattern = new RegExp(cfText.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
     }
   }
 
@@ -1552,7 +1591,11 @@ async function quickFixFlag(flagId) {
         }
       }
 
-      span.outerHTML = `<span id="fixedFlagSpan" class="fact-entity fix-success-flash font-semibold" title="Corrected from Story Bible">${replacement}</span>`;
+      const fixedContent = (targetPattern && targetPattern.test(span.textContent))
+        ? span.textContent.replace(targetPattern, replacement)
+        : replacement;
+
+      span.outerHTML = `<span id="fixedFlagSpan" class="fact-entity fix-success-flash font-semibold" title="Corrected from Story Bible">${fixedContent}</span>`;
       replaced = true;
       break;
     }
@@ -2449,9 +2492,7 @@ async function runStoryAnalysis() {
       // Local dynamic extraction across all story text
       scanAndExtractStoryEntities(false);
       const localDetected = detectFlagsLocally();
-      if (localDetected.length > 0) {
-        appState.insights.flags = localDetected;
-      }
+      appState.insights.flags = localDetected;
       renderInsightsPanel();
       saveStateToStorage();
       for (let i = 1; i < steps.length; i++) {
@@ -2753,42 +2794,176 @@ function detectFlagsLocally() {
 
     const sentences = clean.split(/(?<=[.!?]['"”’]?)\s+|\n+/).map(s => s.trim()).filter(Boolean);
 
-    // Rule Check A: Dynamic User Rules vs Chapter Sentences (Semantic synonym & polarity match)
+    // Rule Check A: Direction-Aware Semantic Rules, Affection & Polarity Checker
+    const AFFECTION_POS = new Set(['love', 'loves', 'loved', 'like', 'likes', 'liked', 'adore', 'adores', 'adored', 'cherish', 'cherishes', 'trust', 'trusts', 'trusted', 'admire', 'admires', 'care', 'cares', 'fond', 'befriend', 'befriends', 'forgive', 'forgives', 'support', 'supports', 'respect', 'respects']);
+    const AFFECTION_NEG = new Set(['hate', 'hates', 'hated', 'dislike', 'dislikes', 'disliked', 'despise', 'despises', 'despised', 'detest', 'detests', 'detested', 'loathe', 'loathes', 'loathed', 'resent', 'resents', 'distrust', 'distrusts']);
+    const AFF_RE = /\b(love[sd]?|like[sd]?|adore[sd]?|cherish(?:es|ed)?|trust(?:s|ed)?|admire[sd]?|care[sd]?\s+(?:deeply\s+)?for|fond\s+of|befriend(?:s|ed)?|forgive[ns]?|support(?:s|ed)?|respect(?:s|ed)?|hate[sd]?|dislike[sd]?|despise[sd]?|detest[sd]?|loathe[sd]?|resent(?:s|ed)?|distrust(?:s|ed)?)\b/i;
+    const NEG_RE = /\b(not|no|never|neither|nor|don't|do\s+not|doesn't|does\s+not|didn't|did\s+not|cannot|can't|couldn't|could\s+not|won't|will\s+not|isn't|is\s+not|aren't|are\s+not|wasn't|was\s+not|no\s+longer|stopped|refuse[sd]?|unable|forbidden|allergic|intolerant|must\s+not)\b/i;
+    const STATE_ANTONYMS = [
+      [['alive', 'living'], ['dead', 'deceased']],
+      [['honest', 'truthful'], ['dishonest', 'deceitful']],
+      [['blind'], ['sighted']],
+      [['awake'], ['asleep']],
+    ];
+    const AUX_STOPS = new Set([...STOPWORDS, 'am', 'are', 'were', 'be', 'being', 'can', 'could', 'will', 'would', 'should', 'must', 'do', 'does', 'did', 'has', 'had', 'always', 'still', 'really', 'truly', 'very', 'we', 'you', 'our', 'only', 'no', 'not', 'never', 'cannot']);
+
+    const getAffPol = (verbStr, beforeStr) => {
+      const baseWord = (verbStr || '').toLowerCase().split(/\s+/)[0];
+      const base = AFFECTION_POS.has(baseWord) ? 1 : (AFFECTION_NEG.has(baseWord) ? -1 : 0);
+      if (base === 0) return 0;
+      return NEG_RE.test(beforeStr || '') ? -base : base;
+    };
+
+    const expandTokens = (toks) => {
+      const out = new Set(toks);
+      toks.forEach((t) => {
+        SYNONYM_GROUPS.forEach((grp) => {
+          if (grp.includes(t)) grp.forEach((g) => out.add(g));
+        });
+      });
+      return out;
+    };
+
     const customRules = appState.insights.rules || [];
     customRules.forEach((ruleItem) => {
-      const fullRule = (ruleItem.rule || ruleItem.description || '').trim();
-      if (!fullRule) return;
+      const rawDesc = (ruleItem.rule || ruleItem.description || '').trim();
+      if (!rawDesc) return;
 
-      const ruleWords = (fullRule.toLowerCase().match(/\b[a-z]{3,}\b/g) || []).filter(w => !STOPWORDS.has(w));
-      const expandedConcepts = new Set(ruleWords);
-      for (const rw of ruleWords) {
-        for (const grp of SYNONYM_GROUPS) {
-          if (grp.includes(rw)) {
-            grp.forEach(gw => expandedConcepts.add(gw));
+      const rawTitle = (ruleItem.title || '').replace(/\s*:?\s*Rule.*$/i, '').trim();
+      const isWorldRule = !rawTitle || /^(world|world rule|rule|story|narrator)$/i.test(rawTitle) || /^rule\s*\(/i.test(rawTitle);
+      const entityName = isWorldRule ? '' : rawTitle;
+      const fullRule = (entityName && !rawDesc.toLowerCase().startsWith(entityName.toLowerCase()))
+        ? `${entityName} ${rawDesc}`.trim()
+        : rawDesc;
+      const ruleLow = fullRule.toLowerCase();
+
+      const mAff = ruleLow.match(AFF_RE);
+      if (mAff) {
+        const verb = mAff[1].toLowerCase();
+        const beforeVerb = ruleLow.slice(0, mAff.index).trim();
+        const afterVerb = ruleLow.slice(mAff.index + verb.length).trim();
+        const rulePol = getAffPol(verb, beforeVerb);
+        const isExclusive = /\b(only|no one else|solely)\b/i.test(ruleLow);
+
+        let targetClean = afterVerb.replace(/^(?:only|solely|a|an|the)\s+/i, '').replace(/\b(?:only|very much|so much|a lot|no one else|deeply|truly).*$/i, '').replace(/^(?:a|an|the)\s+/i, '').trim();
+        const targetTokens = (targetClean.match(/[a-z]+/g) || []).filter(w => !['to', 'with', 'about', 'very', 'much', 'all', 'and', 'or'].includes(w));
+        const targetConcepts = expandTokens(targetTokens);
+
+        const mRawAff = rawDesc.toLowerCase().match(AFF_RE);
+        const valBeforeVerb = mRawAff ? rawDesc.toLowerCase().slice(0, mRawAff.index).replace(NEG_RE, '').trim() : '';
+        const subjTokens = (valBeforeVerb.match(/[a-z]+/g) || []).filter(w => !['i', 'he', 'she', 'they', 'we', 'you', 'really', 'truly', 'still', 'always', 'does', 'do', 'did'].includes(w));
+        if (entityName && !subjTokens.includes(entityName.toLowerCase()) && clean.toLowerCase().includes(entityName.toLowerCase())) {
+          subjTokens.unshift(entityName.toLowerCase());
+        }
+
+        if (rulePol !== 0 && targetConcepts.size > 0) {
+          for (const sent of sentences) {
+            const sLow = sent.toLowerCase();
+            const sAff = sLow.match(AFF_RE);
+            if (!sAff) continue;
+
+            const sVerb = sAff[1].toLowerCase();
+            const sBefore = sLow.slice(0, sAff.index).trim();
+            const sAfter = sLow.slice(sAff.index + sVerb.length).trim();
+            const sAfterClause = sAfter.split(/[.;!?]|\b(?:but|and|while)\b/)[0];
+            const sAfterTokens = new Set(sAfterClause.match(/[a-z]+/g) || []);
+            const targetHit = Array.from(targetConcepts).some(t => sAfterTokens.has(t));
+
+            if (subjTokens.length > 0) {
+              const sBeforeClause = sBefore.split(/[,.;!?]|\b(?:but|and|while|when|because)\b/).pop().trim();
+              const sBeforeTokens = new Set(sBeforeClause.match(/[a-z]+/g) || []);
+              const hasPronoun = ['she', 'he', 'they', 'i'].some(p => sBeforeTokens.has(p));
+              const hasSubj = subjTokens.some(st => sBeforeTokens.has(st));
+              if (!hasSubj && !(hasPronoun && subjTokens.some(st => clean.toLowerCase().includes(st)))) {
+                continue;
+              }
+            }
+
+            if (targetHit) {
+              const sentPol = getAffPol(sVerb, sBefore.split(',').pop());
+              if (sentPol !== 0 && sentPol === -rulePol) {
+                const exists = foundFlags.some(f => f.currentFact === sent && Number(f.chapterNumber) === Number(ch.number));
+                if (!exists) {
+                  foundFlags.push({
+                    id: `local-flag-rule-${ch.number}-${ruleItem.id || Math.random().toString(36).slice(2, 6)}`,
+                    title: isWorldRule ? 'broken world rule' : 'broken character rule',
+                    severity: 'Critical',
+                    explanation: `Story rule establishes: "${fullRule}", but scene states: "${sent}".`,
+                    previousFact: fullRule,
+                    currentFact: sent,
+                    chapterNumber: ch.number,
+                    resolved: false
+                  });
+                }
+                break;
+              }
+            } else if (isExclusive && getAffPol(sVerb, sBefore.split(',').pop()) > 0) {
+              const mOther = sAfterClause.trim().match(/^(?:a\s+|an\s+|the\s+)?([a-z]+)/i);
+              if (mOther) {
+                const other = mOther[1].toLowerCase();
+                if (!targetConcepts.has(other) && !['him', 'her', 'them', 'no', 'one', 'someone', 'anyone', 'nobody', 'everyone', 'all'].includes(other)) {
+                  const exists = foundFlags.some(f => f.currentFact === sent && Number(f.chapterNumber) === Number(ch.number));
+                  if (!exists) {
+                    foundFlags.push({
+                      id: `local-flag-rule-${ch.number}-${ruleItem.id || Math.random().toString(36).slice(2, 6)}`,
+                      title: 'broken character rule',
+                      severity: 'Critical',
+                      explanation: `Exclusivity rule establishes: "${fullRule}", but scene expresses affection for ${other}.`,
+                      previousFact: fullRule,
+                      currentFact: sent,
+                      chapterNumber: ch.number,
+                      resolved: false
+                    });
+                  }
+                  break;
+                }
+              }
+            }
           }
         }
+        return;
       }
 
-      const ruleIsNeg = /\b(not|don't|doesn't|did not|didn't|never|cannot|can't|no|dislike|dislikes|hates?|detest|forbidden|allergic|intolerant|must not|won't|isn't)\b/i.test(fullRule);
-      const ruleIsPos = /\b(loves?|likes?|enjoys?|always|can|is|was|eats?|drinks?|does)\b/i.test(fullRule) && !ruleIsNeg;
+      // General state / trait / prohibition rules (exclude subject names & copulas so "I am Arjun" never false-triggers!)
+      const subjExclude = new Set();
+      if (entityName) subjExclude.add(entityName.toLowerCase());
+      (fullRule.match(/\b([A-Z][a-z]{2,})\b/g) || []).forEach((cap) => {
+        if (!AUX_STOPS.has(cap.toLowerCase())) subjExclude.add(cap.toLowerCase());
+      });
 
-      for (const sent of sentences) {
-        const sLow = sent.toLowerCase();
-        const sentWords = sLow.match(/\b[a-z]{3,}\b/g) || [];
-        const matchedConcept = sentWords.find(w => expandedConcepts.has(w));
+      const rawToks = (ruleLow.match(/[a-z]+/g) || []).filter(w => w.length >= 3 && !AUX_STOPS.has(w));
+      const topicToks = rawToks.filter(w => !subjExclude.has(w));
+      const finalTopicToks = topicToks.length > 0 ? topicToks : rawToks;
+      const topicConcepts = expandTokens(finalTopicToks);
+      const rulePol = NEG_RE.test(ruleLow) ? -1 : 1;
 
-        if (matchedConcept) {
-          const sentIsNeg = /\b(not|don't|doesn't|did not|didn't|never|cannot|can't|no|dislike|dislikes|hates?|detest|refused|avoided|won't|isn't)\b/i.test(sent);
-          const sentIsPos = (/\b(loves?|likes?|enjoys?|drank|drinks?|ate|eats?|is|was|did|swam|lied)\b/i.test(sent) || !sentIsNeg) && !sentIsNeg;
+      const antonymSet = new Set();
+      STATE_ANTONYMS.forEach(([posArr, negArr]) => {
+        if (posArr.some(p => topicConcepts.has(p))) negArr.forEach(n => antonymSet.add(n));
+        else if (negArr.some(n => topicConcepts.has(n))) posArr.forEach(p => antonymSet.add(p));
+      });
 
-          if ((ruleIsPos && sentIsNeg) || (ruleIsNeg && sentIsPos)) {
+      if (topicConcepts.size > 0) {
+        for (const sent of sentences) {
+          const sLow = sent.toLowerCase();
+          const sToks = new Set(sLow.match(/[a-z]+/g) || []);
+          if (subjExclude.size > 0) {
+            const hasSubj = Array.from(subjExclude).some(st => sToks.has(st)) || ['he', 'she', 'they', 'i'].some(p => sToks.has(p));
+            if (!hasSubj) continue;
+          }
+          const topicHit = Array.from(topicConcepts).some(t => sToks.has(t));
+          const antonymHit = Array.from(antonymSet).some(a => sToks.has(a));
+          if (!topicHit && !antonymHit) continue;
+
+          const sHasNeg = NEG_RE.test(sLow);
+          const sentPol = (antonymHit && !topicHit) ? (sHasNeg ? 1 : -1) : (sHasNeg ? -1 : 1);
+          if (sentPol === -rulePol) {
             const exists = foundFlags.some(f => f.currentFact === sent && Number(f.chapterNumber) === Number(ch.number));
             if (!exists) {
-              const isWorld = (ruleItem.title && ruleItem.title.toLowerCase().includes('world')) || ruleItem.entity === 'World';
               foundFlags.push({
                 id: `local-flag-rule-${ch.number}-${ruleItem.id || Math.random().toString(36).slice(2, 6)}`,
-                title: isWorld ? "broken world rule" : "broken character rule",
-                severity: "Critical",
+                title: isWorldRule ? 'broken world rule' : 'broken character rule',
+                severity: 'Critical',
                 explanation: `Story rule establishes: "${fullRule}", but scene states: "${sent}".`,
                 previousFact: fullRule,
                 currentFact: sent,
@@ -2796,6 +2971,7 @@ function detectFlagsLocally() {
                 resolved: false
               });
             }
+            break;
           }
         }
       }

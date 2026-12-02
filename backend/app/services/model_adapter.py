@@ -811,179 +811,20 @@ def _offline_check(bible: list[sb.Fact], text: str, chapter: int) -> list[sb.Con
                     )
                     break
 
-        # Rule D: Relationships / Love / Exclusivity (e.g. Loves Bithika only no one else, Loves a boy)
-        elif "love" in val_clean or "loves" in val_clean or "like" in val_clean or "affection" in val_clean:
-            is_rule_negative = any(w in val_clean for w in ("does not", "doesn't", "did not", "didn't", "never", "cannot", "can't", "no longer", "not", "won't", "hate", "hates", "dislike", "dislikes"))
-            m_target = re.search(r'\b(?:love[s]?|like[s]?)\s+(?:only\s+)?(?:a\s+|an\s+|the\s+)?([a-zA-Z]+)', val_clean)
-            target = m_target.group(1) if m_target else None
-            if target and target.lower() in ("only", "no", "someone"):
-                m_target2 = re.search(r'\blove[s]?\s+only\s+([a-zA-Z]+)', val_clean)
-                target = m_target2.group(1) if m_target2 else None
-            target_low = target.lower() if target else ""
-
-            for s in sentences:
-                s_low = s.lower()
-                is_twist = any(w in s_low for w in twist_keywords) or any(w in text_lower for w in ("conspiracy", "twist", "secretly"))
-                char_in_scene = entity_low in s_low or entity_low in text_lower or entity_low in ("world", "narrator", "")
-
-                if target_low and target_low in s_low:
-                    is_scene_negative = bool(
-                        re.search(rf'\b(does not|doesn\'t|did not|didn\'t|never|cannot|can\'t|no longer|not|won\'t|refuses to)\s+(?:love|like)\s+(?:a\s+|an\s+|the\s+)?{re.escape(target_low)}\b', s_low)
-                        or re.search(rf'\b(hate|hates|hated|despise|despises|resent|resents|detest|detests)\s+(?:a\s+|an\s+|the\s+)?{re.escape(target_low)}\b', s_low)
-                    )
-                    is_scene_positive = bool(
-                        re.search(rf'\b(loves?|likes?|adores?|cares for)\s+(?:a\s+|an\s+|the\s+)?{re.escape(target_low)}\b', s_low)
-                        and not is_scene_negative
-                    )
-
-                    # Contradiction: positive rule with negative scene OR negative rule with positive scene
-                    if (not is_rule_negative and is_scene_negative) or (is_rule_negative and is_scene_positive):
-                        prefix = "Conspiracy / Plot Twist: " if is_twist else "Rule violation: "
-                        conflicts.append(
-                            sb.Conflict(
-                                type="conspiracy / plot twist" if is_twist else "broken character rule",
-                                explanation=f"{prefix}Story rule establishes '{f.value}', but scene states: '{s}'",
-                                old_quote=quote_str,
-                                new_quote=s,
-                            )
-                        )
-                        break
-
-                # 2. Exclusivity violation (e.g. loves someone else when rule establishes 'only' or 'no one else')
-                if ("only" in val_clean or "no one else" in val_clean or "solely" in val_clean) and ("love" in s_low or "loves" in s_low):
-                    m_other = re.search(r'\blove[s]?\s+([a-zA-Z]+)', s_low)
-                    if m_other:
-                        other = m_other.group(1).lower()
-                        stopwords = {target_low, 'him', 'her', 'them', 'no', 'the', 'a', 'someone', 'anyone', 'one', 'all', 'everyone', 'nobody'}
-                        if other not in stopwords:
-                            prefix = "Conspiracy / Plot Twist: " if is_twist else "Exclusivity rule violation: "
-                            conflicts.append(
-                                sb.Conflict(
-                                    type="conspiracy / plot twist" if is_twist else "broken character rule",
-                                    explanation=f"{prefix}Rule establishes '{f.value}', but scene states love for {other.capitalize()}.",
-                                    old_quote=quote_str,
-                                    new_quote=s,
-                                )
-                            )
-                            break
-
-        # Rule D2: Character Likes / Dislikes / Preferences
-        m_dislike = re.search(r'\b(?:doesn\'t\s+like|does\s+not\s+like|dislikes?|hates?|detests?|cannot\s+drink|cannot\s+eat|doesn\'t\s+love|does\s+not\s+love)\s+(?:a\s+|an\s+|the\s+)?([a-zA-Z\s]+)', val_clean)
-        m_like = re.search(r'\b(?:likes?|loves?|enjoys?)\s+(?:a\s+|an\s+|the\s+)?([a-zA-Z\s]+)', val_clean) if not m_dislike else None
-        if m_dislike:
-            target_item = m_dislike.group(1).strip().lower()
-            if target_item and target_item not in ("to", "a", "the", "that"):
-                for s in sentences:
-                    s_low = s.lower()
-                    char_in_scene = entity_low in s_low or entity_low in text_lower or entity_low in ("world", "narrator", "")
-                    if char_in_scene and target_item in s_low:
-                        if re.search(rf'\b(likes?|loves?|enjoys?|drank|drinks?|ate|eats?|consuming)\s+(?:the\s+|a\s+|an\s+)?{re.escape(target_item)}\b', s_low):
-                            if not re.search(r'\b(doesn\'t|does not|didn\'t|did not|never|refused|avoided|cannot)\b', s_low):
-                                is_twist = any(w in s_low for w in twist_keywords)
-                                conflicts.append(
-                                    sb.Conflict(
-                                        type="conspiracy / plot twist" if is_twist else "broken character rule",
-                                        explanation=f"{'Plot Twist / Conspiracy: ' if is_twist else 'Character rule violation: '}{entity_name} is established with rule '{f.value}', but scene states: '{s}'",
-                                        old_quote=quote_str,
-                                        new_quote=s,
-                                    )
-                                )
-                                break
-        elif m_like:
-            target_item = m_like.group(1).strip().lower()
-            if target_item and target_item not in ("to", "a", "the", "that"):
-                for s in sentences:
-                    s_low = s.lower()
-                    char_in_scene = entity_low in s_low or entity_low in text_lower or entity_low in ("world", "narrator", "")
-                    if char_in_scene and target_item in s_low:
-                        if re.search(rf'\b(doesn\'t\s+like|does\s+not\s+like|dislikes?|hates?|detests?|doesn\'t\s+love|does\s+not\s+love)\s+(?:the\s+|a\s+|an\s+)?{re.escape(target_item)}\b', s_low):
-                            is_twist = any(w in s_low for w in twist_keywords)
-                            conflicts.append(
-                                sb.Conflict(
-                                    type="conspiracy / plot twist" if is_twist else "broken character rule",
-                                    explanation=f"{'Plot Twist / Conspiracy: ' if is_twist else 'Character rule violation: '}{entity_name} is established with rule '{f.value}', but scene states: '{s}'",
-                                    old_quote=quote_str,
-                                    new_quote=s,
-                                )
-                            )
-                            break
-
-        # Rule E: Honesty / Cannot Lie
-        elif "cannot lie" in val_clean or "never lie" in val_clean or "incapable of lying" in val_clean:
-            lie_regex = r'\b(lied|lying|tells a lie|told a lie|deceived|deceiving)\b'
-            for s in sentences:
-                s_low = s.lower()
-                char_in_scene = entity_low in s_low or entity_low in text_lower or entity_low in ("world", "narrator", "")
-                if char_in_scene and re.search(lie_regex, s_low):
-                    if re.search(r'\b(cannot|never|refused|unable)\b', s_low):
-                        continue
-                    is_twist = any(w in s_low for w in twist_keywords)
-                    conflicts.append(
-                        sb.Conflict(
-                            type="conspiracy / plot twist" if is_twist else "broken character rule",
-                            explanation=f"{'Plot Twist / Conspiracy: ' if is_twist else 'Character rule violation: '}{entity_name} is established as incapable of lying, but lied in this scene.",
-                            old_quote=quote_str,
-                            new_quote=s,
-                        )
-                    )
-                    break
-
-        # Rule F: General Dynamic Negative Constraints (cannot <verb> / never <verb>)
-        elif "cannot " in val_clean or "never " in val_clean:
-            m_act = re.search(r'\b(?:cannot|never|must not)\s+([a-z]+(?:\s+[a-z]+)?)', val_clean)
-            if m_act:
-                act = m_act.group(1).strip()
-                if act and act not in ("be", "have", "do"):
-                    for s in sentences:
-                        s_low = s.lower()
-                        char_in_scene = entity_low in s_low or entity_low in text_lower or entity_low in ("world", "narrator", "")
-                        if char_in_scene and act in s_low:
-                            if re.search(r'\b(cannot|never|could not|refused|unable)\b', s_low):
-                                continue
-                            is_twist = any(w in s_low for w in twist_keywords)
-                            conflicts.append(
-                                sb.Conflict(
-                                    type="conspiracy / plot twist" if is_twist else "broken character rule",
-                                    explanation=f"{'Plot Twist / Conspiracy: ' if is_twist else 'Character rule violation: '}Rule establishes '{f.value}', but scene states: '{s}'",
-                                    old_quote=quote_str,
-                                    new_quote=s,
-                                )
-                            )
-                            break
-
-        # Rule G: Universal Semantic Concept & Synonym Rule Analyzer (handles "I love coding" vs "I don't like programming", "Mohit is virgin" vs "Mohit is not virgin", etc.)
-        rule_full = f"{entity_name} {val_clean}".lower().strip()
-        STOPWORDS = {'the', 'a', 'an', 'in', 'on', 'at', 'to', 'for', 'of', 'and', 'or', 'is', 'was', 'i', 'he', 'she', 'they', 'my', 'his', 'her', 'their', 'with', 'about', 'that', 'this'}
-        rule_words = [w for w in re.findall(r'\b[a-z]{3,}\b', rule_full) if w not in STOPWORDS]
-        expanded_concepts = set(rule_words)
-        for w in rule_words:
-            for grp in SYNONYM_GROUPS:
-                if w in grp:
-                    expanded_concepts.update(grp)
-
-        rule_is_neg = bool(re.search(r'\b(not|don\'t|doesn\'t|did not|didn\'t|never|cannot|can\'t|no|dislike|dislikes|hates?|detest|forbidden|allergic|intolerant|must not|won\'t|isn\'t)\b', rule_full))
-        rule_is_pos = bool(re.search(r'\b(loves?|likes?|enjoys?|always|can|is|was|eats?|drinks?|does)\b', rule_full)) and not rule_is_neg
-
-        if expanded_concepts and (rule_is_pos or rule_is_neg):
-            for s in sentences:
-                s_low = s.lower()
-                sent_words = set(re.findall(r'\b[a-z]{3,}\b', s_low))
-                overlap = expanded_concepts.intersection(sent_words) - STOPWORDS
-                if overlap:
-                    sent_is_neg = bool(re.search(r'\b(not|don\'t|doesn\'t|did not|didn\'t|never|cannot|can\'t|no|dislike|dislikes|hates?|detest|refused|avoided|won\'t|isn\'t)\b', s_low))
-                    sent_is_pos = bool(re.search(r'\b(loves?|likes?|enjoys?|drank|drinks?|ate|eats?|is|was|did|swam|lied)\b', s_low) or not sent_is_neg) and not sent_is_neg
-
-                    if (rule_is_pos and sent_is_neg) or (rule_is_neg and sent_is_pos):
-                        conf_type = "broken world rule" if entity_low in ("world", "narrator", "") else "broken character rule"
-                        conflicts.append(
-                            sb.Conflict(
-                                type=conf_type,
-                                explanation=f"Story rule establishes '{f.value}', but scene states: '{s}'",
-                                old_quote=quote_str,
-                                new_quote=s,
-                            )
-                        )
-                        break
+        # Rule D & G: Unified Direction-Aware Semantic Rule, Affection & Polarity Analyzer
+        else:
+            rule_conflicts = _evaluate_semantic_rule(
+                entity_name=entity_name,
+                val_clean=val_clean,
+                quote_str=quote_str,
+                rule_label=f.value or val_clean,
+                sentences=sentences,
+                text_lower=text_lower,
+                synonym_groups=SYNONYM_GROUPS,
+                twist_keywords=twist_keywords,
+            )
+            if rule_conflicts:
+                conflicts.extend(rule_conflicts)
 
     # De-duplicate conflicts while preserving order
     unique_conflicts: list[sb.Conflict] = []
@@ -994,6 +835,233 @@ def _offline_check(bible: list[sb.Fact], text: str, chapter: int) -> list[sb.Con
             seen.add(key)
             unique_conflicts.append(c)
     return unique_conflicts
+
+
+_AFFECTION_POS_VERBS = {
+    "love", "loves", "loved", "like", "likes", "liked",
+    "adore", "adores", "adored", "cherish", "cherishes", "cherished",
+    "trust", "trusts", "trusted", "admire", "admires", "admired",
+    "care", "cares", "cared", "fond", "befriend", "befriends",
+    "forgive", "forgives", "support", "supports", "supported",
+    "respect", "respects", "respected",
+}
+_AFFECTION_NEG_VERBS = {
+    "hate", "hates", "hated", "dislike", "dislikes", "disliked",
+    "despise", "despises", "despised", "detest", "detests", "detested",
+    "loathe", "loathes", "loathed", "resent", "resents", "resented",
+    "distrust", "distrusts", "distrusted",
+}
+_AFFECTION_PATTERN = re.compile(
+    r"\b("
+    r"love[sd]?|like[sd]?|adore[sd]?|cherish(?:es|ed)?|trust(?:s|ed)?|admire[sd]?|"
+    r"care[sd]?\s+(?:deeply\s+)?for|fond\s+of|befriend(?:s|ed)?|forgive[ns]?|"
+    r"support(?:s|ed)?|respect(?:s|ed)?|"
+    r"hate[sd]?|dislike[sd]?|despise[sd]?|detest[sd]?|loathe[sd]?|resent(?:s|ed)?|distrust(?:s|ed)?"
+    r")\b",
+    re.IGNORECASE,
+)
+_NEGATION_RE = re.compile(
+    r"\b(not|no|never|neither|nor|don't|do\s+not|doesn't|does\s+not|didn't|did\s+not|"
+    r"cannot|can't|couldn't|could\s+not|won't|will\s+not|isn't|is\s+not|aren't|are\s+not|"
+    r"wasn't|was\s+not|weren't|were\s+not|no\s+longer|stopped|refuse[sd]?|unable|forbidden|must\s+not)\b",
+    re.IGNORECASE,
+)
+_STATE_ANTONYMS = [
+    ({"alive", "living"}, {"dead", "deceased"}),
+    ({"honest", "truthful"}, {"dishonest", "deceitful"}),
+    ({"blind"}, {"sighted"}),
+    ({"awake"}, {"asleep"}),
+]
+
+
+def _affection_polarity(verb_phrase: str, clause_before: str) -> int:
+    """Compute +1 (positive) or -1 (negative) polarity for an affection predicate."""
+    base_word = verb_phrase.lower().split()[0]
+    base = 1 if base_word in _AFFECTION_POS_VERBS else (-1 if base_word in _AFFECTION_NEG_VERBS else 0)
+    if base == 0:
+        return 0
+    if _NEGATION_RE.search(clause_before):
+        return -base
+    return base
+
+
+def _expand_concepts(tokens: list[str], synonym_groups: list[set[str]]) -> set[str]:
+    expanded = set(tokens)
+    for tok in tokens:
+        for grp in synonym_groups:
+            if tok in grp:
+                expanded.update(grp)
+    return expanded
+
+
+def _evaluate_semantic_rule(
+    entity_name: str,
+    val_clean: str,
+    quote_str: str,
+    rule_label: str,
+    sentences: list[str],
+    text_lower: str,
+    synonym_groups: list[set[str]],
+    twist_keywords: set[str],
+) -> list[sb.Conflict]:
+    """Evaluate a custom character/world rule against story sentences without false positives."""
+    entity_low = (entity_name or "").strip().lower()
+    is_world = entity_low in ("", "world", "narrator", "rule", "story")
+    rule_full = val_clean.strip().lower()
+    if not is_world and not rule_full.startswith(entity_low):
+        rule_full = f"{entity_low} {rule_full}".strip()
+
+    found: list[sb.Conflict] = []
+    conf_type_default = "broken world rule" if is_world else "broken character rule"
+
+    # --- Case 1: Affection / Relationship / Preference Rules (e.g. "Meera hates Arjun", "I love coding") ---
+    m_aff = _AFFECTION_PATTERN.search(rule_full)
+    if m_aff:
+        verb = m_aff.group(1).lower()
+        before_verb = rule_full[:m_aff.start()].strip()
+        after_verb = rule_full[m_aff.end():].strip()
+
+        rule_pol = _affection_polarity(verb, before_verb)
+        is_exclusive = any(w in rule_full for w in ("only", "no one else", "solely"))
+
+        # Clean target phrase after verb (trim filler articles & trailing qualifiers)
+        target_clean = re.sub(r"^(?:only|solely|a|an|the)\s+", "", after_verb).strip()
+        target_clean = re.sub(r"\b(?:only|very much|so much|a lot|no one else|deeply|truly).*$", "", target_clean).strip()
+        target_clean = re.sub(r"^(?:a|an|the)\s+", "", target_clean).strip()
+        target_tokens = [w for w in re.findall(r"[a-z]+", target_clean) if w not in {"to", "with", "about", "very", "much", "all", "and", "or"}]
+        target_concepts = _expand_concepts(target_tokens, synonym_groups)
+
+        # Subject tokens: explicit character before verb in val_clean, or entity_name if present in text
+        m_val_aff = _AFFECTION_PATTERN.search(val_clean)
+        val_before_verb = val_clean[:m_val_aff.start()].strip() if m_val_aff else ""
+        explicit_val_subj = [
+            w for w in re.findall(r"[a-z]+", _NEGATION_RE.sub("", val_before_verb).strip())
+            if w not in {"i", "he", "she", "they", "we", "you", "really", "truly", "still", "always", "does", "do", "did"}
+        ]
+        subj_tokens = list(explicit_val_subj)
+        if not is_world and entity_low and entity_low not in subj_tokens and entity_low in text_lower:
+            subj_tokens.insert(0, entity_low)
+
+        if rule_pol != 0 and target_concepts:
+            for s in sentences:
+                s_low = s.lower()
+                s_aff = _AFFECTION_PATTERN.search(s_low)
+                if not s_aff:
+                    continue
+
+                s_verb = s_aff.group(1).lower()
+                s_before = s_low[:s_aff.start()].strip()
+                s_after = s_low[s_aff.end():].strip()
+
+                # Directional check: target must appear in the post-verb object of this clause
+                s_after_clause = re.split(r"[.;!?]|\b(?:but|and|while)\b", s_after, maxsplit=1)[0]
+                s_after_tokens = set(re.findall(r"[a-z]+", s_after_clause))
+                target_hit = bool(target_concepts.intersection(s_after_tokens))
+
+                # Subject check when rule names a specific character (or character is in text)
+                if subj_tokens:
+                    s_before_clause = re.split(r"[,.;!?]|\b(?:but|and|while|when|because)\b", s_before)[-1].strip()
+                    s_before_tokens = set(re.findall(r"[a-z]+", s_before_clause))
+                    has_pronoun = bool(s_before_tokens.intersection({"she", "he", "they", "i"}))
+                    has_subj = any(st in s_before_tokens for st in subj_tokens)
+                    if not has_subj and not (has_pronoun and any(st in text_lower for st in subj_tokens)):
+                        continue
+
+                if target_hit:
+                    sent_pol = _affection_polarity(s_verb, s_before.split(",")[-1])
+                    if sent_pol != 0 and sent_pol == -rule_pol:
+                        is_twist = any(w in s_low for w in twist_keywords) or any(w in text_lower for w in ("conspiracy", "twist", "secretly"))
+                        prefix = "Conspiracy / Plot Twist: " if is_twist else "Rule violation: "
+                        found.append(
+                            sb.Conflict(
+                                type="conspiracy / plot twist" if is_twist else conf_type_default,
+                                explanation=f"{prefix}Story rule establishes '{rule_label}', but scene states: '{s}'",
+                                old_quote=quote_str,
+                                new_quote=s,
+                            )
+                        )
+                        break
+
+                # Exclusivity check ("loves Bithika only")
+                if is_exclusive and _affection_polarity(s_verb, s_before.split(",")[-1]) > 0:
+                    m_other = re.match(r"^(?:a\s+|an\s+|the\s+)?([a-z]+)", s_after_clause.strip())
+                    if m_other:
+                        other = m_other.group(1).lower()
+                        ignore = target_concepts | {"him", "her", "them", "no", "one", "someone", "anyone", "nobody", "everyone", "all"}
+                        if other not in ignore:
+                            is_twist = any(w in s_low for w in twist_keywords) or any(w in text_lower for w in ("conspiracy", "twist", "secretly"))
+                            prefix = "Conspiracy / Plot Twist: " if is_twist else "Exclusivity rule violation: "
+                            found.append(
+                                sb.Conflict(
+                                    type="conspiracy / plot twist" if is_twist else conf_type_default,
+                                    explanation=f"{prefix}Rule establishes '{rule_label}', but scene states affection for {other.capitalize()}.",
+                                    old_quote=quote_str,
+                                    new_quote=s,
+                                )
+                            )
+                            break
+        return found
+
+    # --- Case 2: General State / Trait / Prohibition Rules (e.g. "Mohit is virgin", "Kael cannot swim") ---
+    aux_and_stops = {
+        "the", "a", "an", "in", "on", "at", "to", "for", "of", "and", "or", "is", "am", "are",
+        "was", "were", "be", "been", "being", "can", "could", "will", "would", "shall", "should",
+        "may", "might", "must", "do", "does", "did", "has", "have", "had", "always", "still",
+        "really", "truly", "very", "i", "he", "she", "they", "we", "you", "my", "his", "her",
+        "their", "our", "this", "that", "with", "about", "only", "no", "not", "never", "cannot",
+    }
+    subj_exclude = {entity_low} if not is_world and entity_low else set()
+    # Extract capitalized names in original value as subject candidates if not world
+    for cap_m in re.findall(r"\b([A-Z][a-z]{2,})\b", f"{entity_name} {val_clean}"):
+        if cap_m.lower() not in aux_and_stops:
+            subj_exclude.add(cap_m.lower())
+
+    raw_tokens = [w for w in re.findall(r"[a-z]+", rule_full) if len(w) >= 3 and w not in aux_and_stops]
+    # Remove leading subject name(s) so character names alone NEVER match innocent sentences like "I am Arjun"
+    topic_tokens = [w for w in raw_tokens if w not in subj_exclude] or raw_tokens
+    topic_concepts = _expand_concepts(topic_tokens, synonym_groups)
+
+    rule_has_neg = bool(_NEGATION_RE.search(rule_full))
+    rule_pol = -1 if rule_has_neg else 1
+
+    # Check state antonyms (e.g., alive <-> dead)
+    antonym_counterparts: set[str] = set()
+    for pos_set, neg_set in _STATE_ANTONYMS:
+        if topic_concepts & pos_set:
+            antonym_counterparts |= neg_set
+        elif topic_concepts & neg_set:
+            antonym_counterparts |= pos_set
+
+    if topic_concepts:
+        for s in sentences:
+            s_low = s.lower()
+            s_tokens = set(re.findall(r"[a-z]+", s_low))
+
+            if subj_exclude:
+                has_subj = bool(subj_exclude & s_tokens) or bool(s_tokens & {"he", "she", "they", "i"})
+                if not has_subj:
+                    continue
+
+            topic_hit = bool(topic_concepts & s_tokens)
+            antonym_hit = bool(antonym_counterparts & s_tokens)
+            if not topic_hit and not antonym_hit:
+                continue
+
+            s_has_neg = bool(_NEGATION_RE.search(s_low))
+            sent_pol = (-1 if not s_has_neg else 1) if antonym_hit and not topic_hit else (-1 if s_has_neg else 1)
+
+            if sent_pol == -rule_pol:
+                is_twist = any(w in s_low for w in twist_keywords)
+                found.append(
+                    sb.Conflict(
+                        type="conspiracy / plot twist" if is_twist else conf_type_default,
+                        explanation=f"Story rule establishes '{rule_label}', but scene states: '{s}'",
+                        old_quote=quote_str,
+                        new_quote=s,
+                    )
+                )
+                break
+    return found
 
 
 # --------------------------------------------------------------------------
@@ -1014,7 +1082,17 @@ def check(bible: list[sb.Fact], text: str, chapter: int) -> list[sb.Conflict]:
     """New text vs. the bible -> genuine contradictions."""
     if is_configured():
         try:
-            return sb.check(bible, text, chapter)
+            llm_conflicts = sb.check(bible, text, chapter)
+            # Merge deterministic semantic rule checks so custom rules (antonyms/synonyms) are never missed
+            rule_conflicts = [
+                c for c in _offline_check(bible, text, chapter)
+                if "rule" in (c.type or "").lower()
+            ]
+            seen = {(c.new_quote or "").strip().lower() for c in llm_conflicts}
+            for rc in rule_conflicts:
+                if (rc.new_quote or "").strip().lower() not in seen:
+                    llm_conflicts.append(rc)
+            return llm_conflicts
         except Exception as e:
             logger.warning(f"LLM check failed, using fallback: {e}")
             return _offline_check(bible, text, chapter)

@@ -154,3 +154,60 @@ def test_meera_sen_travel_time_conflict():
     assert len(travel_conflicts) >= 1
     assert "Chennai" in travel_conflicts[0].explanation
 
+
+def test_meera_hates_arjun_no_false_positive_on_intro():
+    bible = [
+        sb.Fact(
+            entity="Meera",
+            attribute="rule",
+            value="Meera hates Arjun",
+            chapter=1,
+            quote="Rule established by author: Meera: Meera hates Arjun",
+        )
+    ]
+    # Arjun simply introducing himself must NEVER trigger a contradiction
+    assert model_adapter.check(bible, 'Arjun smiled and said, "I am Arjun."', 1) == []
+    # Consistent statement must NOT trigger a flag
+    assert model_adapter.check(bible, "Meera really hates Arjun.", 1) == []
+    # Another character liking Arjun must NOT trigger a flag for Meera's rule
+    assert model_adapter.check(bible, "Kabir likes Arjun a lot.", 1) == []
+
+
+def test_meera_hates_arjun_catches_antonyms_and_negation():
+    bible = [
+        sb.Fact(
+            entity="Meera",
+            attribute="rule",
+            value="hates Arjun",
+            chapter=1,
+            quote="Rule established by author: Meera: hates Arjun",
+        )
+    ]
+    for violating in (
+        "Meera likes Arjun.",
+        "Meera loves Arjun deeply.",
+        "Meera adores Arjun.",
+        "Meera does not hate Arjun.",
+        "Meera doesn't hate Arjun.",
+    ):
+        conflicts = model_adapter.check(bible, violating, 1)
+        assert len(conflicts) == 1, f"Expected flag for: {violating}"
+        assert conflicts[0].type == "broken character rule"
+
+
+def test_meera_likes_arjun_catches_hates():
+    bible = [
+        sb.Fact(
+            entity="Meera",
+            attribute="rule",
+            value="Meera likes Arjun",
+            chapter=1,
+            quote="Rule established by author: Meera: Meera likes Arjun",
+        )
+    ]
+    assert model_adapter.check(bible, "I am Arjun.", 1) == []
+    conflicts = model_adapter.check(bible, "Meera hates Arjun.", 1)
+    assert len(conflicts) == 1
+    assert conflicts[0].type == "broken character rule"
+
+
