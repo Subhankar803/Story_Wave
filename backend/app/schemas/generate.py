@@ -48,7 +48,7 @@ class TTSRequest(BaseModel):
     environment: str | None = None
     situation: str | None = None
     context: str | None = None
-    include_soundscape: bool = True
+    include_soundscape: bool = False
 
 
 class TTSResponse(BaseModel):

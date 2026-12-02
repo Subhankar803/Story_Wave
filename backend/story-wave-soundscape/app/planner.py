@@ -88,18 +88,21 @@ class GeminiLLM:
 
 
 class FakeLLM:
-    """Dev mode: no network. Echoes the environment back as a plausible prompt."""
+    """Dev mode: no network. Echoes the environment, emotion, and intensity back as a distinct prompt."""
 
     def __call__(self, prompt: str) -> str:
         env = re.search(r"ENVIRONMENT: (.*)", prompt)
         emotion = re.search(r"EMOTION: (.*)", prompt)
+        intensity = re.search(r"INTENSITY \(1-10\): (\d+)", prompt)
         env_text = env.group(1).strip() if env else "room"
+        emo_text = emotion.group(1).strip() if emotion else "calm"
+        inten_text = intensity.group(1).strip() if intensity else "5"
         return json.dumps(
             {
                 "setting": env_text[:40],
-                "ambience_prompt": f"steady ambient sound of {env_text}, close, continuous",
-                "mood": emotion.group(1).strip() if emotion else "calm",
-                "volume": 0.15,
+                "ambience_prompt": f"steady ambient sound of {env_text}, {emo_text} mood, intensity {inten_text}/10, continuous",
+                "mood": emo_text,
+                "volume": 0.18,
             }
         )
 

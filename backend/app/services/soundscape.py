@@ -69,28 +69,63 @@ def get_soundscape_service():
         return None
 
 
-def infer_environment(context: str = "", situation: str = "") -> str:
-    """Infer scene environment and acoustic atmosphere from context and dialogue situation."""
-    combined = f"{situation} {context}".lower()
+def infer_environment(
+    context: str = "",
+    situation: str = "",
+    dialogue: str = "",
+    emotion: str = "calm",
+    intensity: int = 5,
+) -> str:
+    """Infer distinct scene environment and acoustic atmosphere from dialogue, situation, emotion, and context."""
+    primary = f"{dialogue} {situation}".lower()
+    fallback = (context or "").lower()
+    emo = (emotion or "calm").lower()
 
-    if any(w in combined for w in ("river", "rapids", "ferry", "dock", "water", "ghat", "harbor")):
-        return "misty riverbank along turbulent water with distant boat movement"
-    if any(w in combined for w in ("rain", "storm", "thunder", "monsoon", "downpour")):
-        return "steady rain falling on stone and water, damp atmospheric patter"
-    if any(w in combined for w in ("market", "crowd", "bazaar", "street", "vendor", "fish")):
-        return "busy outdoor marketplace with distant crowd murmur"
-    if any(w in combined for w in ("forest", "woods", "trees", "pines", "wraith", "darkness")):
-        return "deep night forest with rustling leaves and distant eerie wind"
-    if any(w in combined for w in ("sanctum", "citadel", "temple", "vault", "pillars", "hall")):
-        return "vast ancient stone sanctum with subtle resonant room reverberation"
-    if any(w in combined for w in ("station", "train", "platform", "railway")):
-        return "distant railway station ambiance with rhythmic metal hum"
-    if any(w in combined for w in ("cafe", "café", "restaurant", "table")):
-        return "subtle indoor cafe ambience with gentle muffled clatter"
-    if any(w in combined for w in ("room", "apartment", "house", "bedroom", "study")):
-        return "quiet dimly lit room with faint ticking clock and low room tone"
+    def _has(words: tuple[str, ...]) -> bool:
+        return any(w in primary for w in words) or any(w in fallback for w in words)
 
-    return "atmospheric cinematic setting with grounded low-frequency room tone"
+    # Prioritize explicit physical cues in the dialogue itself, then situation/context
+    if any(w in primary for w in ("rain", "storm", "thunder", "monsoon", "downpour", "wet", "umbrella")):
+        base = "steady rain falling softly on stone and leaves"
+    elif any(w in primary for w in ("river", "rapids", "ferry", "dock", "water", "ghat", "harbor", "ocean", "sea", "wave")):
+        base = "gentle flowing river water along a misty shoreline"
+    elif any(w in primary for w in ("fire", "flame", "torch", "campfire", "hearth", "burn", "ember", "ash")):
+        base = "warm crackling campfire embers in open night air"
+    elif any(w in primary for w in ("forest", "woods", "trees", "pines", "leaves", "shadow", "darkness", "night")):
+        base = "deep night forest breeze rustling through tall leaves"
+    elif any(w in primary for w in ("market", "crowd", "bazaar", "street", "vendor", "shop")):
+        base = "busy outdoor marketplace with soft distant crowd murmur"
+    elif any(w in primary for w in ("cafe", "café", "restaurant", "table", "tea", "coffee", "dosa")):
+        base = "warm indoor cafe ambience with soft distant room murmur"
+    elif any(w in primary for w in ("station", "train", "platform", "railway", "tracks")):
+        base = "open railway platform with soft wind and distant rail motion"
+    elif any(w in primary for w in ("sanctum", "citadel", "temple", "vault", "pillars", "hall", "castle", "gate")):
+        base = "vast ancient stone hall with soft airy room ambience"
+    elif any(w in primary for w in ("room", "apartment", "house", "bedroom", "study", "office", "door", "window")):
+        base = "quiet dimly lit interior room with warm acoustic stillness"
+    # Emotion-driven atmospheric soundscape when no explicit place is in the dialogue
+    elif any(w in emo for w in ("fear", "anxi", "panic", "terror", "dread")):
+        base = "tense night wind with dark rustling air currents"
+    elif any(w in emo for w in ("defian", "anger", "angry", "rage", "fury", "courage")):
+        base = "sweeping storm wind with deep crackling tension and rolling air"
+    elif any(w in emo for w in ("sad", "grief", "sorrow", "mourn", "hurt", "restraint")):
+        base = "soft melancholy rainfall on distant rooftops"
+    elif any(w in emo for w in ("joy", "happy", "relief", "excite", "cheer", "delight", "love")):
+        base = "warm sunlit open-air breeze through rustling meadow grass"
+    elif any(w in emo for w in ("curio", "wonder", "inquisit", "mystery")):
+        base = "quiet resonant stone corridor with subtle drifting air"
+    elif _has(("river", "rapids", "ferry", "dock", "water", "ghat", "harbor")):
+        base = "flowing river water along a misty embankment"
+    elif _has(("rain", "storm", "thunder", "monsoon", "downpour")):
+        base = "steady rain falling on damp stone"
+    elif _has(("forest", "woods", "trees", "pines", "wraith")):
+        base = "deep night forest with rustling leaves and gentle wind"
+    elif _has(("cafe", "café", "restaurant", "market", "crowd", "street")):
+        base = "soft indoor cafe and distant street murmur"
+    else:
+        base = "calm atmospheric breeze with warm cinematic room tone"
+
+    return f"{base} ({emo} tone, level {max(1, min(10, int(intensity)))})"
 
 
 def compute_soundscape_volume(emotion: str = "calm", intensity: int = 5) -> float:
@@ -125,11 +160,21 @@ def generate_soundscape_audio(
     if not service:
         return None
 
-    env = (environment or "").strip() or infer_environment(context=context, situation=situation)
+    env = (environment or "").strip() or infer_environment(
+        context=context,
+        situation=situation,
+        dialogue=dialogue,
+        emotion=emotion,
+        intensity=intensity,
+    )
     duration = max(2.0, min(60.0, float(duration_seconds)))
 
     try:
+        import hashlib
         from soundscape_app.service import JobRequest
+
+        seed_src = f"{env}|{emotion}|{intensity}|{dialogue[:120]}"
+        seed_val = int(hashlib.sha256(seed_src.encode("utf-8")).hexdigest()[:8], 16)
 
         job_req = JobRequest(
             environment=env,
@@ -137,6 +182,7 @@ def generate_soundscape_audio(
             intensity=max(1, min(10, int(intensity))),
             dialogue=dialogue[:400],
             duration_seconds=duration,
+            seed=seed_val,
             fade=True,
         )
 
